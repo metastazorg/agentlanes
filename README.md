@@ -296,10 +296,12 @@ silently ignored". Teams that rely on claims for correctness should pick strict;
 
 ## Platform support: what is tested where
 
-**Linux (tested).** All 71 tests pass on Linux aarch64 (kernel 6.8, Landlock ABI 4), Python 3.12, procps `ps`, with
+**Linux (tested).** All tests (71 at the time) passed on Linux aarch64 (kernel 6.8, Landlock ABI 4), Python 3.12, procps `ps`, with
 and without a systemd user session for the memory cap. The Claude Code hook and `agentlanes run` are each tested in a
 real Claude Code session. Landlock ABI 5 and 6 (device ioctl, `--isolate`) are unit-tested only: no such kernel was
-available. x86_64 uses the same Landlock syscall numbers but was not run.
+available. The Landlock kernel tests also pass on x86_64 with the stock Ubuntu 22.04 kernel (5.15, Landlock ABI 1; the
+ABI 2+ tests skip). On ABI 1 the kernel refuses every rename or hard link into another directory (EXDEV), even inside
+the lanes, and `run` warns about it; Ubuntu 22.04's HWE kernel (6.8) has ABI 4.
 
 **macOS (separate `macos` workflow on GitHub macOS runners; passed with Python 3.10 and 3.12 on 11-24).** Every push runs the full unit suite, `agentlanes doctor`
 and `demo.sh` on macOS: the suite passes (the Landlock tests skip, as they should), and the demo blocks all three
@@ -359,8 +361,8 @@ files, `flock` and process start times. The command-line interface is meant to s
 python3 -m unittest discover -s tests -v
 ```
 
-71 tests. Most drive the real CLI in subprocesses: concurrent claims from 16 processes, lease end on holder death and
-pid reuse, TTL expiry, FIFO slot order, slot capacity, stale holder reclaim after SIGKILL, dead waiters, the memory
+87 tests, standard library only (no test extras to install). Most drive the real CLI in subprocesses: concurrent
+claims from 16 processes, lease end on holder death and pid reuse, TTL expiry, FIFO slot order, slot capacity, stale holder reclaim after SIGKILL, dead waiters, the memory
 watchdog, `events wait`, concurrent emitters, job requeue, the Claude Code, Codex and Cursor hooks, strict mode,
 `init` (fresh project, idempotency, merging into a `settings.json` that already has other hooks, invalid JSON left
 alone) and `doctor`. `tests/test_run.py` runs real commands under Landlock: writes inside a claimed path work, and
