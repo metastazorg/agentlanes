@@ -66,8 +66,13 @@ Code, Codex, ...). From your own terminal leave it out (the claim then ends on `
 `--pid PID`.
 
 In Claude Code the hook refuses an edit to a path another agent has claimed, even if the agent forgot to check
-([a real session](https://github.com/stazlabs/agentlanes/blob/main/examples/claude-code/real-session.txt)). Two real Claude Code agents sharing one file: agent B saw `PATH HELD`, waited for agent A to release, then made its edit; both edits survived ([transcript](https://github.com/stazlabs/agentlanes/blob/main/examples/two-agents/real-session.txt)). Run `./demo.sh` to see three agents compete for one file and
-one build slot (transcript: [demo-output.txt](demo-output.txt)); on Linux with Landlock it ends with a kernel-lane step.
+([a real session](https://github.com/stazlabs/agentlanes/blob/main/examples/claude-code/real-session.txt)). Two real Claude Code agents sharing one file: agent B saw `PATH HELD`, waited for agent A to release, then made its edit; both edits survived ([transcript](https://github.com/stazlabs/agentlanes/blob/main/examples/two-agents/real-session.txt)). To see three agents compete for one file and
+one build slot, run the demo from a clone (it needs only `python3` and `bash`, no install; transcript:
+[demo-output.txt](https://github.com/stazlabs/agentlanes/blob/main/demo-output.txt)); on Linux with Landlock it ends with a kernel-lane step:
+
+```sh
+git clone https://github.com/stazlabs/agentlanes && cd agentlanes && ./demo.sh
+```
 
 On Linux, start an agent under `agentlanes run` and the kernel itself refuses writes outside its claimed paths, including
 writes made through shell commands that no hook sees ([a real Claude Code session](https://github.com/stazlabs/agentlanes/blob/main/examples/landlock/real-session.txt)):
