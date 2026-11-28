@@ -229,7 +229,7 @@ Tools: `claim` (topic, paths, desc, ttl), `release`, `renew`, `who`, `list_claim
 `lane` (new/list/done), `events`, `blame`. They run the same code as the CLI. A claim made through MCP lives as long as the agent that made it:
 when the agent exits, its claims are released. `HELD by ...` comes back as a normal answer, not a tool error, so the
 agent reads it and picks other work. Status: protocol and tools covered by tests (`tests/test_mcp.py`); the plugin
-manifest passes `claude plugin validate`. Real session ([examples/mcp-two-agents](examples/mcp-two-agents/)): two Claude Code
+manifest passes `claude plugin validate`. Real session ([examples/mcp-two-agents](https://github.com/stazlabs/agentlanes/tree/main/examples/mcp-two-agents)): two Claude Code
 agents got overlapping tasks on one file; B asked `who`, got `HELD by` A, waited and retried; A exited without releasing and
 its lease was reaped at once; B then claimed, edited on top of A's change and released. Both changes landed, none overwritten.
 
@@ -378,4 +378,4 @@ state directory and `.agentlanes` marker follow it), the two marked lines in `py
 
 ## License
 
-Apache-2.0, see [LICENSE](LICENSE). (The Ranix kernel itself is EUPL-1.2.)
+Apache-2.0, see [LICENSE](https://github.com/stazlabs/agentlanes/blob/main/LICENSE). (The Ranix kernel itself is EUPL-1.2.)
