@@ -21,6 +21,10 @@ except landlock.Unsupported:
     ABI = 0
 need_landlock = unittest.skipUnless(ABI >= 1, 'Landlock not available on this kernel')
 DENIED = ('Permission denied', 'Operation not permitted')
+if 1 <= ABI < 2:
+    # ABI 1 has no REFER right: the kernel refuses every cross-directory link or rename with EXDEV, so `ln` reports
+    # 'Invalid cross-device link' instead of EACCES (`mv` falls back to copy and then gets EACCES).
+    DENIED += ('Invalid cross-device link',)
 
 
 @need_landlock
