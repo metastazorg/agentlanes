@@ -34,6 +34,17 @@ agentlanes init --claude-code --agents-md
 agentlanes doctor                     # every line should say ok/info; anything else comes with a fix
 ```
 
+On a fresh Ubuntu or Debian machine `pip` is not installed, and from Ubuntu 23.04 / Debian 12 a plain `pip install`
+outside a virtualenv is refused (`externally-managed-environment`). Use pipx there:
+
+```sh
+sudo apt install pipx && pipx ensurepath     # then open a new shell so ~/.local/bin is on PATH
+pipx install agentlanes-cli
+```
+
+Or install into a project virtualenv (`python3 -m venv .venv` needs `sudo apt install python3-venv` on Ubuntu/Debian).
+Either way, the agents must see `agentlanes` on their `PATH`; `agentlanes doctor` checks that.
+
 `init` is safe to run again. It creates `.agentlanes/` (this project's state, git-ignored by a `.gitignore` inside it),
 merges a `PreToolUse` hook into `.claude/settings.json` without touching your other settings or hooks (the previous file
 is kept as `settings.json.agentlanes-backup-<time>`), and appends the agent instructions to `AGENTS.md` once, between
