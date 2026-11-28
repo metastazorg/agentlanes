@@ -61,6 +61,10 @@ agentlanes release login-page
 agentlanes status                     # agents, claims, slots, jobs, recent events on one screen
 ```
 
+`--pid self` ties the claim to the coding agent the command runs under, so it only works from inside an agent (Claude
+Code, Codex, ...). From your own terminal leave it out (the claim then ends on `release` or after its TTL) or pass
+`--pid PID`.
+
 In Claude Code the hook refuses an edit to a path another agent has claimed, even if the agent forgot to check
 ([a real session](https://github.com/stazlabs/agentlanes/blob/main/examples/claude-code/real-session.txt)). Two real Claude Code agents sharing one file: agent B saw `PATH HELD`, waited for agent A to release, then made its edit; both edits survived ([transcript](https://github.com/stazlabs/agentlanes/blob/main/examples/two-agents/real-session.txt)). Run `./demo.sh` to see three agents compete for one file and
 one build slot (transcript: [demo-output.txt](demo-output.txt)); on Linux with Landlock it ends with a kernel-lane step.
