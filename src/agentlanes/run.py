@@ -129,6 +129,8 @@ def main(argv):
     plan = landlock.plan(policy, abi) if abi else None
     summ = landlock.summary(plan) if plan else {'abi': 0, 'write': 'unrestricted (no Landlock)'}
     summ['claims'] = used
+    if abi and not o.quiet:
+        _err(landlock.abi_line(abi))
     for w in (plan or {}).get('warnings', []):
         _err('warning: ' + w)
     if o.dry_run:

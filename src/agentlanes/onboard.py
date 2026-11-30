@@ -399,8 +399,13 @@ def doctor(out=print):
     # kernel-enforced write lanes
     from . import landlock
     lvl, txt = landlock.describe_abi()
-    rep(lvl, txt, None if lvl != 'warn' else '`%s run` refuses without Landlock (or runs unconfined with '
-        '--best-effort); hooks still apply' % NAME)
+    if lvl == 'warn' and txt.startswith('Landlock ABI'):
+        fix = landlock.ABI_FIX
+    elif lvl == 'warn':
+        fix = '`%s run` refuses without Landlock (or runs unconfined with --best-effort); hooks still apply' % NAME
+    else:
+        fix = None
+    rep(lvl, txt, fix)
     # memory caps
     from . import slots
     if slots._systemd_scope_ok():
