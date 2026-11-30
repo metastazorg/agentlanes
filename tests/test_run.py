@@ -68,6 +68,21 @@ class KernelLanes(Base):
         self.assertEqual(self.keep(), 'original\n')
         self.assertTrue(os.path.exists(os.path.join(self.a, 'mine.txt')))
 
+    def test_descendants_stay_confined(self):
+        """Grandchildren, new sessions and other interpreters inherit the ruleset; none can write outside the lane."""
+        self.assertEqual(self.ak('claim', 'feat', '--paths', self.a).returncode, 0)
+        target = os.path.join(self.b, 'deep.txt')
+        for script in ('sh -c "sh -c \\"echo x > {t}\\""', '( setsid sh -c "echo x > {t}" )',
+                       'python3 -c "import subprocess,sys; subprocess.run([\'touch\', sys.argv[1]], check=True)" {t}',
+                       'nohup sh -c "echo x > {t}"'):
+            with self.subTest(script=script):
+                self.assert_denied(self.run_in(script.format(t=target)))
+        # ...while a grandchild can still write inside the lane
+        inside = os.path.join(self.a, 'deep.txt')
+        r = self.run_in('sh -c "sh -c \\"echo ok > %s\\""' % inside)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(sorted(os.listdir(self.b)), ['keep.txt'])
+
     @unittest.skipUnless(ABI >= 3, 'truncate is restricted from Landlock ABI 3')
     def test_truncate_denied(self):
         self.assert_denied(self.run_in('truncate -s 0 %s/keep.txt' % self.b, '--write', self.a))
