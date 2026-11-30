@@ -191,12 +191,33 @@ starts. No root, no container, no daemon: Landlock is an unprivileged Linux secu
 - `--isolate` (ABI 6, Linux 6.12+): processes in the run cannot signal or connect to abstract unix sockets of processes
   outside it.
 - Without Landlock (not Linux, kernel older than 5.13, or Landlock disabled at boot) `run` **refuses** and says why.
-  `--best-effort` runs the command unconfined with a warning instead. `agentlanes doctor` prints the kernel's Landlock ABI.
+  `--best-effort` runs the command unconfined with a warning instead. `agentlanes doctor` prints the kernel's Landlock ABI and what it leaves open.
 - The ruleset follows the kernel's best-effort pattern: `run` asks for the ABI version and uses every right that
   version knows (ABI 1 file writes, 2 cross-directory rename/link, 3 truncate, 4 TCP, 5 device ioctl, 6 scoping) and
   warns about what an older ABI leaves open. `--dry-run` prints the exact rules.
 - Events: `run.start` (command, ABI, writable paths, network rule) and `run.stop` (exit code, duration). The exit
   code is the command's.
+
+**What your kernel enforces** (`run` prints this line at start; `doctor` shows it too; mainline kernel versions, a distribution
+kernel may backport newer ABIs, so trust `agentlanes doctor` over this table):
+
+| Linux (mainline) | Landlock ABI | Write / create / remove in lanes | Rename or link across directories | `truncate` outside lanes | TCP (`--no-net`) | Device ioctl | Signals / abstract sockets (`--isolate`) |
+|---|---|---|---|---|---|---|---|
+| < 5.13, or Landlock disabled | none | `run` refuses (or `--best-effort`: unconfined) | - | - | - | - | - |
+| 5.13 - 5.18 (Ubuntu 22.04 stock 5.15) | 1 | **yes** | always denied (EXDEV), even inside a lane | **not restricted**: a raw `truncate(2)` can empty a file outside the lane | no | no | no |
+| 5.19 - 6.1 | 2 | yes | yes | **not restricted** | no | no | no |
+| 6.2 - 6.6 | 3 | yes | yes | yes | no | no | no |
+| 6.7 - 6.9 | 4 | yes | yes | yes | yes | no | no |
+| 6.10 - 6.11 | 5 | yes | yes | yes | yes | yes | no |
+| 6.12+ | 6 | yes | yes | yes | yes | yes | yes |
+
+Full write confinement needs ABI 3 (Linux 6.2+). Below that, writes outside the lane are still refused (`>`, `>>`, `cp`, `rm`, `mv`, children
+and grandchildren included; see `examples/landlock-demo.sh`), but a process that calls `truncate(2)` directly on a file it can
+read can empty it. `doctor` reports this as a warning below ABI 3. Network and signal rules apply only if you ask for them
+(`--no-net`, `--isolate`); on an older ABI `run` warns and leaves them unrestricted. Reads are never restricted, on any ABI.
+(macOS has no Landlock: `run` refuses.) Row for 5.15 verified on a real kernel (ABI 1); the other rows follow the kernel documentation and the ABI
+mocking tests (`tests/test_run.py`, `AbiMessages`), not a kernel of each version.
+
 
 **The lanes are fixed when the command starts.** A claim the agent takes later does not widen a running agent's
 sandbox: restart it, or run that sub-task under its own `agentlanes run --claim NEW -- ...`. A nested `run` can only

@@ -83,3 +83,11 @@ here and empties it, because truncate is only restricted from ABI 3 (Linux 6.2);
 are refused since they open the file for writing. Also on ABI 1, renaming or hard-linking across directories always fails
 (EXDEV). Network rules need ABI 4 (6.7), signal scoping ABI 6 (6.12). Check yours with `agentlanes doctor` or
 `agentlanes run --dry-run`.
+
+## Which kernel do I need? What exactly is enforced?
+
+`agentlanes run` prints one line at start (`Landlock ABI N: enforced: ...; NOT enforced: ...`), and `agentlanes doctor` prints the
+same line with a warning below ABI 3 (`landlock.py`: `abi_line`, `describe_abi`). The table is in the README under
+"What your kernel enforces". Short version: writes are confined from Linux 5.13; `truncate` from 6.2; TCP from 6.7; device ioctl
+from 6.10; signal scoping from 6.12. The stock Ubuntu 22.04 kernel (5.15) is ABI 1: writes are confined, but a direct `truncate(2)`
+call on a file outside the lane still works.
