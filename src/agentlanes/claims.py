@@ -116,11 +116,12 @@ def make_regions(specs, out):
         if sym:
             lines = regions.find_symbol(path, text, sym)
             if not lines:
-                out('no single definition named %s in %s (use Class.method, or a line range #L<a>-<b>)' % (sym, path))
+                out('no single definition named %s in %s. New code needs no claim (lines nobody claimed are free); '
+                    'for existing code use Class.method or a line range #L<a>-<b>' % (sym, path))
                 return None
         n = len(regions.lines_of(text))
         if lines[0] > max(n, 1):
-            out('%s has %d lines; %s starts after the end' % (path, n, spec))
+            out('%s has %d lines; %s starts after the end (code you add at the end needs no claim)' % (path, n, spec))
             return None
         res.append({'path': path, 'spec': spec.strip(), 'sym': sym, 'lines': [lines[0], min(lines[1], max(n, 1))]})
     return res
@@ -195,7 +196,8 @@ def add(topic, by, desc='', ttl_min=120, pid=None, paths=(), share=False, renew=
                     what, where = clash
                     out('PATH HELD by %s (%s, since %s): %s -- %s'
                         % (c['by'], k, core.hm(c['since']), what,
-                           'claim other lines of the file (path#L<a>-<b> or path::symbol), or use --share'
+                           'claim other lines of the file (path#L<a>-<b> or path::symbol), or wait until it is '
+                           'released (`%s events wait --kind claim.done`)' % core.NAME
                            if what != where or regs else 'use --share to work there anyway'))
                     s.events.append(('claim.conflict', dict(by=by, topic=topic, holder=c['by'],
                                                             holder_topic=k, path=where, region=what if what != where else None)))
@@ -222,6 +224,10 @@ def add(topic, by, desc='', ttl_min=120, pid=None, paths=(), share=False, renew=
             n['sid'] = sid
         s.claims[topic] = n
         s.changed = True
+        for f in {r['path'] for r in regs}:      # the content these lines refer to: later changes are diffed against it
+            text = regions.read(f)
+            if text is not None and regions.snapshot_read(f) != text:
+                regions.snapshot_write(f, text)
         s.events.append(('claim.renew' if cur else 'claim.add',
                          dict(by=by, topic=topic, msg=n['desc'][:120], ttl=ttl_min, pid=n.get('pid'),
                               paths=','.join(paths + [r['spec'] for r in regs]) or None)))

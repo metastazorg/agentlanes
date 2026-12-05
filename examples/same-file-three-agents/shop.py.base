@@ -1,0 +1,25 @@
+"""A tiny shopping cart."""
+
+
+def new_cart():
+    return {}
+
+
+def add_item(cart, sku, qty=1, price=0.0):
+    if price < 0:
+        price = 0.0
+    item = cart.setdefault(sku, {'qty': 0, 'price': price})
+    item['qty'] += qty
+    item['price'] = price
+    return item
+
+
+def total(cart):
+    s = 0.0
+    for item in cart.values():
+        s += item['qty'] * item['price']
+    return s
+
+
+def count(cart):
+    return sum(item['qty'] for item in cart.values())

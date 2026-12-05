@@ -1,0 +1,7 @@
+A: qty < 1 raises          ok
+A: negative price raises   ok
+B: total(discount)         ok
+C: remove_item             ok
+C: add_item logs           ok
+original behaviour kept    ok
+6/6 checks pass

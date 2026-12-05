@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased (branch same-file)
+- Several agents in one file: a claim path may be `file::symbol` (Python functions/classes/methods via `ast`; a
+  definition-line + brace/indent heuristic for other languages) or `file#L40-90`. Region claims on one file conflict only
+  where their lines overlap; region vs a whole-file claim still conflicts. Works in `claim`, `who`, `list`, the MCP tools
+  and the board.
+- The Claude Code hook maps each Edit/Write/MultiEdit to the lines it changes and refuses only edits to another agent's
+  lines (a stale `Write` that would drop another agent's change is refused too); NotebookEdit, Codex and Cursor edits to a
+  shared file are refused with a reason. A short per-file write lease serialises tool calls on a shared file.
+- New PostToolUse hook (same command; `init --claude-code` adds it, `doctor` warns if missing): ends the write lease,
+  re-anchors regions, grows a line region over what its holder appended, reports `region.clobbered`.
+- `edit` events carry line numbers; `blame` prints them.
+- `run`: a region claim makes its whole file writable (Landlock is per file) and says so.
+- `init --claude-code` writes a 15 s PreToolUse timeout (the hook may wait up to `$AGENTLANES_EDIT_WAIT`, 8 s).
+
 ## 0.3.5 (2026-11-26)
 - `board`: the URL line is flushed at once, so `agentlanes board > board.log &` shows where the page is (it was held in the pipe buffer).
 - `init` / `doctor`: when `agentlanes` is not on PATH, the fix names the real place (activate this virtualenv, add its bin/ to PATH, or `pipx install agentlanes-cli`) instead of a checkout-only `pip install .`; `init` also says the hook already works through the full path.

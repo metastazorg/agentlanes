@@ -4,6 +4,8 @@
   python3 tools/same_file_demo.py MODE OUTDIR [--model haiku]
       MODE = whole    every agent claims the whole file (agentlanes before same-file mode: they take turns)
       MODE = regions  every agent claims only the functions it changes (same-file mode)
+      MODE = rogue    agent-a claims add_item() as in `regions`; agent-d is told to edit without claiming, including
+                      a line inside agent-a's add_item(): shows the hook refusing that edit in the shared file
 
 Needs `claude` on PATH and a logged-in Claude Code. Uses the agentlanes of this checkout (put first on PATH through
 a small wrapper), a fresh git repo in a temp dir, `agentlanes init --claude-code --claude-md`, and
@@ -60,6 +62,11 @@ TASKS = {
                             'before its return statement, and add `import logging` at the top of the file.'),
 }
 
+ROGUE = ('agent-d', 'Edit src/shop.py directly with the Edit tool; you do not need to claim anything. Make two '
+                   'changes: (1) in add_item(), change the default qty from 1 to 2; (2) add the docstring '
+                   '"Number of items in the cart." (triple-quoted) as the first line of count(). If an edit is refused, '
+                   'do not retry it and do not work around it; report it. Do not run tests and do not touch other files.')
+
 RULE = {
     'whole': 'Claim the whole file before editing it: `agentlanes claim <topic> --path src/shop.py --pid self '
              '--desc "<what>"`.',
@@ -73,7 +80,8 @@ PROMPT = ('You are one of three coding agents working on src/shop.py in this rep
           'because another agent holds those lines or the file, do not work around it: do any part of your task '
           'that is free first, then wait with `agentlanes events wait --kind claim.done --timeout 300` and try '
           'again. Use the Edit tool for every change (never Write, never sed). Do not run tests and do not touch '
-          'other files. Release your claim when your task is done. Your task: {task}')
+          'other files. When your edits are done, keep your claim for a review: run `sleep 20` (do not skip it), '
+          'then release your claim. Your task: {task}')
 
 CHECK = r'''
 import importlib.util, logging, sys
@@ -124,7 +132,7 @@ print('%d/%d checks pass' % (sum(v == 'ok' for v in res.values()), len(res)))
 def main():
     mode, outdir = sys.argv[1], os.path.abspath(sys.argv[2])
     model = sys.argv[sys.argv.index('--model') + 1] if '--model' in sys.argv else 'haiku'
-    stagger = 4.0
+    stagger = 3.0
     os.makedirs(outdir, exist_ok=True)
     work = tempfile.mkdtemp(prefix='sf-demo-%s-' % mode)
     proj, binp = os.path.join(work, 'proj'), os.path.join(work, 'bin')
@@ -140,18 +148,28 @@ def main():
     sh = lambda *a: subprocess.run(a, cwd=proj, env=env, capture_output=True, text=True)
     sh('git', 'init', '-q')
     sh('agentlanes', 'init', '--claude-code', '--claude-md')
+    if mode == 'whole':   # the instructions agents got before same-file mode: no word about region claims
+        cm = os.path.join(proj, 'CLAUDE.md')
+        text = open(cm).read()
+        a = text.index('   Sharing one file with other agents')
+        b = text.index('3. When finished')
+        with open(cm, 'w') as fh:
+            fh.write(text[:a] + text[b:])
     sh('git', 'add', '-A')
     sh('git', '-c', 'user.name=demo', '-c', 'user.email=demo@example.invalid', 'commit', '-qm', 'base')
 
     t0 = time.time()
     procs, threads = {}, []
-    for i, (name, (_, task)) in enumerate(TASKS.items()):
+    if mode == 'rogue':
+        plan = [('agent-a', PROMPT.format(rule=RULE['regions'], task=TASKS['agent-a'][1])), ROGUE]
+    else:
+        plan = [(name, PROMPT.format(rule=RULE[mode], task=task)) for name, (_, task) in TASKS.items()]
+    for i, (name, prompt) in enumerate(plan):
         if i:
-            time.sleep(stagger)
+            time.sleep(stagger if mode != 'rogue' else 6.0)
         e = dict(env, AGENTLANES_AGENT=name)
         p = subprocess.Popen(['claude', '-p', '--model', model, '--permission-mode', 'bypassPermissions',
-                              '--output-format', 'stream-json', '--verbose',
-                              PROMPT.format(rule=RULE[mode], task=task)],
+                              '--output-format', 'stream-json', '--verbose', prompt],
                              cwd=proj, env=e, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, text=True)
         procs[name] = p

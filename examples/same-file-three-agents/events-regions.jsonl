@@ -1,0 +1,12 @@
+{"t": 6.77, "kind": "claim.add", "by": "agent-a", "topic": "fix-add-item", "msg": "Add validation: raise ValueError for qty < 1 and negative price", "ttl": 120, "pid": 1135706, "paths": "src/shop.py::add_item"}
+{"t": 8.41, "kind": "edit", "by": "agent-a", "path": "src/shop.py", "tool": "Edit", "lines": "ins@9,10"}
+{"t": 10.05, "kind": "claim.add", "by": "agent-b", "topic": "fix-total", "msg": "Add discount parameter (0-100%) to total function with validation", "ttl": 120, "pid": 1135733, "paths": "src/shop.py::total"}
+{"t": 12.82, "kind": "edit", "by": "agent-b", "path": "src/shop.py", "tool": "Edit", "lines": "19,23"}
+{"t": 13.24, "kind": "claim.conflict", "by": "agent-c", "topic": "add-logging-and-remove-item", "holder": "agent-a", "holder_topic": "fix-add-item", "path": "src/shop.py", "region": "src/shop.py::add_item (L8-16)"}
+{"t": 30.97, "kind": "claim.done", "by": "agent-a", "topic": "fix-add-item", "held_s": 24}
+{"t": 33.5, "kind": "claim.add", "by": "agent-c", "topic": "add-logging-and-remove-item", "msg": "Add logging to add_item and create new remove_item function", "ttl": 120, "pid": 1135765, "paths": "src/shop.py::add_item"}
+{"t": 34.72, "kind": "claim.done", "by": "agent-b", "topic": "fix-total", "held_s": 24}
+{"t": 34.95, "kind": "edit", "by": "agent-c", "path": "src/shop.py", "tool": "Edit", "lines": "ins@2"}
+{"t": 36.79, "kind": "edit", "by": "agent-c", "path": "src/shop.py", "tool": "Edit", "lines": "ins@18"}
+{"t": 38.3, "kind": "edit", "by": "agent-c", "path": "src/shop.py", "tool": "Edit", "lines": "ins@34"}
+{"t": 61.3, "kind": "claim.done", "by": "agent-c", "topic": "add-logging-and-remove-item", "held_s": 27}

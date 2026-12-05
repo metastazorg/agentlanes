@@ -218,6 +218,15 @@ class SameFile(Base):
         d = self.edit('alice', 'return pw == "secret"', 'return pw == "x"')      # bob's lines, wherever they are now
         self.assertEqual(d['hookSpecificOutput']['permissionDecision'], 'deny')
 
+    def test_first_line_region_follows_changes_made_outside_the_hook(self):
+        self.claim('bob', 'tail', self.f + '#L19-20')                # the only region on the file: no hook ran yet
+        with open(self.f) as fh:
+            s = fh.read()
+        with open(self.f, 'w') as fh:                                # e.g. a formatter or `sed` adds lines on top
+            fh.write('# header\n# more\n' + s)
+        r = self.ak('who', self.f)
+        self.assertIn('auth.py#L21-22', r.stdout)
+
     def test_line_region_grows_with_holders_edit(self):
         self.claim('bob', 'tail', self.f + '#L19-20')
         self.claim('alice', 'login', self.f + '::login')

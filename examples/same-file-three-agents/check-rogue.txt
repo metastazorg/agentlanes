@@ -1,0 +1,7 @@
+A: qty < 1 raises          ok
+A: negative price raises   ok
+B: total(discount)         FAIL TypeError: total() got an unexpected keyword argument 'discount'
+C: remove_item             FAIL AttributeError: module 'shop' has no attribute 'remove_item'
+C: add_item logs           FAIL AssertionError: 
+original behaviour kept    ok
+3/6 checks pass

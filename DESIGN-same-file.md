@@ -31,29 +31,29 @@ between its Read and the hook, and (c) other tools (Codex `apply_patch`, Cursor,
 
 ## Measurements (`python3 tools/measure_same_file.py all`, all deterministic, on this repo's own 16 source files)
 
-**Anchoring** (does a region still point at its code after other agents' and the holder's edits?) 736 regions (every top-level
+**Anchoring** (does a region still point at its code after other agents' and the holder's edits?) 760 regions (every top-level
 def of every file) x 12 random edits each (inserted statements, copy-pasted-and-renamed functions, deleted comment/blank lines,
 changed lines outside the region, holder edits inside it); ground truth from hidden line ids:
 
 | method | exact | covers every region line | 
 |---|---|---|
-| raw line numbers | 3.8 % | 3.8 % |
-| line diff from the last seen content (difflib) | 94.4 % | 98.4 % |
-| symbol lookup (Python `ast`), diff when the file does not parse | **99.2 %** | **99.6 %** |
+| raw line numbers | 5.8 % | 5.8 % |
+| line diff from the last seen content (difflib) | 96.2 % | 98.2 % |
+| symbol lookup (Python `ast`), diff when the file does not parse | **99.6 %** | **99.7 %** |
 
-Raw line numbers are useless after a dozen edits, as expected. Re-anchoring by content works; symbol regions are best.
+The edited files still parse in 87 % of trials (the rest exercise the diff fallback). Raw line numbers are useless after a dozen edits, as expected. Re-anchoring by content works; symbol regions are best.
 
 **Lost updates** (3 processes, 60 read-modify-write edits each on their own line of one file, 2 ms between read and write, an
-accelerated version of three agents' Edit calls): **78 of 180 edits lost without a lease, 0 of 180 with** the per-file write
-lease the hook takes (cost: 0.6 s -> 2.9 s for 180 serialized writes).
+accelerated version of three agents' Edit calls): **75 of 180 edits lost without a lease, 0 of 180 with** the per-file write
+lease the hook takes (cost: 0.7 s -> 3.0 s for 180 serialized writes).
 
 **3-way merge** (direction 2: `git merge-file` on pairs of typical agent edits to the same real file):
 
 | pair of changes | pairs | merged clean |
 |---|---|---|
-| different functions, adjacent | 170 | 100 % |
-| different functions, apart | 1262 | 100 % |
-| same function, different lines | 138 | 100 % |
+| different functions, adjacent | 176 | 100 % |
+| different functions, apart | 1329 | 100 % |
+| same function, different lines | 144 | 100 % |
 | both add a function at the end of the file | 16 | **0 %** |
 | both add an import at the top | 16 | **0 %** |
 
@@ -61,11 +61,16 @@ Merge is excellent for disjoint edits but always conflicts when two agents *add 
 parallel feature work does (new function at the end, new import, new entry in a registry). In one working copy those are two
 sequential `Edit`s on fresh content and simply both land. Merge also only finds a conflict after both agents did the work.
 
-**Hook cost**: one hook call on a file with two region claims: median 198 ms, of which 152 ms is Python start-up
-(`agentlanes --version`), i.e. about 45 ms for the region logic.
+**Hook cost**: one hook call on a file with two region claims: median 187-197 ms, of which ~150 ms is Python start-up
+(`agentlanes --version`), i.e. about 40-50 ms for the region logic (one of five runs on this shared VDS had a median of
+1.45 s and p90 of 11 s that I could not reproduce; see SONUC.md).
 
-**Real agents**: see `examples/same-file-three-agents/` (three Claude Code agents, overlapping tasks on one file; once with
-whole-file claims as before, once with region claims).
+**Real agents** (`examples/same-file-three-agents/`, `tools/same_file_demo.py`): three Claude Code agents (haiku), overlapping
+tasks on one 27-line file, each holding its claim 20 s after editing. Region claims: 62.4 / 63.4 / 67.0 s to the last agent
+done; whole-file claims with the old instructions: 90.9 / 93.0 / 286.6 s (the outlier: an agent scheduled itself a 5-minute
+wakeup instead of waiting). 6/6 behaviour checks in all six runs, no change lost. In region mode the two agents with
+disjoint functions worked in the file at the same time and only the real overlap (two agents in `add_item`) queued. A
+fourth agent told to edit without claiming was refused on the held lines and allowed on free lines of the same file.
 
 ## Decision: direction 1 (region claims in one working copy), with the merge path left to lanes
 
@@ -128,5 +133,5 @@ guarantee.
   claim is refused at claim time (use a line range) and later falls back to the diff.
 * With interactive permission prompts the write lease (5 s without PostToolUse) can expire while the user decides; Claude
   Code's own re-read still applies, the remaining window is the tool's own millisecond read-modify-write.
-* Re-anchoring by diff can misplace a region when the same block of lines appears twice near it (measured: 1.6 % of line
-  regions did not cover all their lines after 12 random edits; 0.4 % of symbol regions).
+* Re-anchoring by diff can misplace a region when the same block of lines appears twice near it (measured: 1.8 % of line
+  regions did not cover all their lines after 12 random edits; 0.3 % of symbol regions).
