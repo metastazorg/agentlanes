@@ -11,6 +11,8 @@ from . import NAME, __version__, claims, core, hook, jobs, onboard, procs, slots
 USAGE = """{n} {v} -- coordination for several coding agents on one machine
 
   {n} claim TOPIC [--desc TEXT] [--paths a,b | --path P ...] [--pid self|PID] [--ttl MIN] [--share] [--by WHO]
+                                        a path may be part of a file: src/a.py::login, src/a.py#L40-90 (agents
+                                        share the file; only overlapping lines conflict)
   {n} release TOPIC [--by WHO]          {n} renew TOPIC [--ttl MIN]
   {n} who PATH...                       which claim covers these paths (exit 1 if any)
   {n} check TOPIC | list [--json] | reap
@@ -47,7 +49,8 @@ def p_claims(sub):
         a.add_argument('--ttl', type=int, default=120, help='minutes (default 120)')
         a.add_argument('--pid', help="'self' (enclosing agent) or a pid: claim dies with that process")
         a.add_argument('--paths', default='', help='comma-separated files/dirs')
-        a.add_argument('--path', action='append', default=[], help='one file/dir, repeatable (safe for names with commas)')
+        a.add_argument('--path', action='append', default=[], help='one file/dir, repeatable (safe for names with commas); '
+                       'FILE::SYMBOL or FILE#L<a>-<b> claims only that part of FILE')
         a.add_argument('--share', action='store_true')
     a = sub.add_parser('release')
     a.add_argument('topic')
@@ -209,16 +212,18 @@ def _rp(x):
 def blame_cmd(o):
     p = os.path.realpath(os.path.expanduser(o.path)).rstrip('/') or '/'
     rows = [e for e in core.read_events(since=time.time() - o.days * 86400)
-            if e.get('kind') in ('edit', 'claim.blocked', 'claim.wait') and e.get('path')
+            if e.get('kind') in ('edit', 'claim.blocked', 'claim.wait', 'region.clobbered') and e.get('path')
             and (_rp(e['path']) == p or _rp(e['path']).startswith(p + '/'))]
     if not rows:
         print('no recorded edits under %s in the last %g days (edits are recorded by the editor hook)' % (p, o.days))
         return 1
     for e in rows:
-        what = {'edit': 'edit   ', 'claim.wait': 'WAITED '}.get(e['kind'], 'BLOCKED')
+        what = {'edit': 'edit   ', 'claim.wait': 'WAITED ', 'region.clobbered': 'CLOBBER'}.get(e['kind'], 'BLOCKED')
         extra = e.get('tool') or ('for ' + e['holder'] if e.get('holder') else '')
-        print('%s  %s  %-14s %-10s %s' % (time.strftime('%m-%d %H:%M:%S', time.localtime(e.get('t', 0))), what,
-                                          e.get('by') or '?', extra, e['path']))
+        lines = (' lines ' + str(e['lines'])) if e.get('lines') else ''
+        lines += (' [%s]' % e['region']) if e.get('region') else ''
+        print('%s  %s  %-14s %-10s %s%s' % (time.strftime('%m-%d %H:%M:%S', time.localtime(e.get('t', 0))), what,
+                                            e.get('by') or '?', extra, e['path'], lines))
     return 0
 
 

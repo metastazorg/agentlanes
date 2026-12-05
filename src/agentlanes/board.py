@@ -49,7 +49,7 @@ async function tick(){try{const r=await fetch('api/state',{cache:'no-store'});co
 document.getElementById('st').textContent=d.state_dir+' · '+new Date(now*1000).toLocaleTimeString();
 document.getElementById('mem').textContent=d.mem_mb==null?'':d.mem_mb+' MB free';
 fill('agents',d.agents.map(a=>row(a.kind+'-'+a.pid,a.kind+'  '+a.pid,(a.claims.join(', ')||'no claims')+' · '+a.mem_mb+' MB · up '+ago(a.age_s),a.headless?'batch':'chat')),'no coding agents running');
-fill('claims',Object.entries(d.claims).map(([k,c])=>row(c.by,k,(c.desc||'')+((c.paths||[]).length?' · '+c.paths.join(', '):''),ago(now-c.since))),'nothing claimed');
+fill('claims',Object.entries(d.claims).map(([k,c])=>row(c.by,k,(c.desc||'')+((c.paths||[]).length?' · '+c.paths.join(', '):'')+((c.regions||[]).length?' · '+c.regions.map(r=>r.path+(r.sym?'::'+r.sym:'')+' L'+r.lines.join('-')).join(', '):''),ago(now-c.since))),'nothing claimed');
 fill('slots',d.slots.flatMap(s=>s.slots.map(x=>row(x.who&&x.who.by||null,s.name+' #'+x.no,x.who&&x.who.cmd||'',x.state,x.state)).concat(s.waiting?[row(null,s.name,s.waiting+' waiting')]:[])),'no slots used yet');
 fill('lanes',(d.lanes||[]).map(l=>row(l.holder||null,l.name,l.branch+(l.desc?' · '+l.desc:''),l.missing?'missing':l.dirty?'unsaved':'clean',l.missing?'stale':l.dirty?'busy':'free')),d.lanes==null?'not in a git repository':'no lanes (agentlanes lane new NAME)');
 fill('jobs',d.jobs.map(j=>row(j.by||null,'#'+j.id+' '+j.title,j.state+(j.by?' · '+j.by:''),'p'+j.prio,j.state=='taken'?'busy':'')),'queue empty');

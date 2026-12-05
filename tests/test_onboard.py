@@ -97,7 +97,10 @@ class InitTest(InitBase):
         s = json.loads(self.read('.claude', 'settings.json'))
         self.assertEqual(s['permissions'], orig['permissions'])
         self.assertEqual(s['env'], orig['env'])
-        self.assertEqual(s['hooks']['PostToolUse'], orig['hooks']['PostToolUse'])
+        post = s['hooks']['PostToolUse']        # the user's PostToolUse hook stays first and unchanged; ours is added
+        self.assertEqual(post[0], orig['hooks']['PostToolUse'][0])
+        self.assertEqual(len(post), 2)
+        self.assertIn('hook claude-code', post[1]['hooks'][0]['command'])
         pre = s['hooks']['PreToolUse']
         self.assertEqual(pre[0], orig['hooks']['PreToolUse'][0])
         self.assertEqual(len(pre), 2)
@@ -107,6 +110,7 @@ class InitTest(InitBase):
         self.assertEqual(self.read('.claude', bak[0]), raw)      # byte-for-byte original
         self.init('--claude-code')
         self.assertEqual(len(json.loads(self.read('.claude', 'settings.json'))['hooks']['PreToolUse']), 2)
+        self.assertEqual(len(json.loads(self.read('.claude', 'settings.json'))['hooks']['PostToolUse']), 2)
         self.assertEqual(len(self.backups()), 1)
         # switching to strict updates the same entry in place instead of adding a second one
         r = self.init('--claude-code', '--strict')

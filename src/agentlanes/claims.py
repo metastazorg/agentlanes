@@ -3,12 +3,16 @@
 A claim says "agent X is working on TOPIC (and these paths) until T". With --pid it is a lease: it disappears
 as soon as that process exits, so a crashed agent never blocks the others. Overlapping path claims are refused
 unless --share is given. State: <state>/claims.json, guarded by flock; every change goes to the event log.
+
+A path may also name part of a file (`a.py#L40-90`, `a.py::login`): a region claim. Region claims on the same
+file only conflict when their lines overlap, so several agents can work in one file at once (see regions.py).
+They are stored under the claim's `regions`, not `paths`, so a whole-path check never mistakes them for the file.
 """
 import json
 import os
 import time
 
-from . import core, procs
+from . import core, procs, regions
 
 
 def claims_file():
@@ -74,9 +78,52 @@ def snapshot():
 
 
 def holders_of(path, claims=None):
-    p = norm(path)
+    """Whole-path claims covering PATH (a file, dir or region spec): [(topic, claim, held path)]."""
+    p = norm(regions.parse_spec(path)[0]) if regions.is_region(path) else norm(path)
     claims = snapshot() if claims is None else claims
     return [(k, c, q) for k, c in claims.items() for q in c.get('paths', []) if overlaps(p, q)]
+
+
+def region_holders(path, lines=None, claims=None):
+    """Region claims on files at or under PATH, re-anchored to the current content: [(topic, claim, region)].
+    With LINES (first, last) only regions overlapping those lines."""
+    p = norm(path)
+    with Store() as s:
+        files = {r['path'] for c in s.claims.values() for r in c.get('regions', []) if overlaps(r['path'], p)}
+        for f in files:
+            if regions.reanchor(s.claims, f):
+                s.changed = True
+        out = [(k, c, dict(r)) for k, c in s.claims.items() for r in c.get('regions', []) if overlaps(r['path'], p)]
+    if lines:
+        out = [x for x in out if regions.hits(lines, x[2]['lines'])]
+    return out
+
+
+def make_regions(specs, out):
+    """Region specs -> stored regions [{'path','spec','sym','lines'}], or None after printing an error."""
+    res = []
+    for spec in specs:
+        try:
+            path, sym, lines = regions.parse_spec(spec)
+        except regions.SpecError as e:
+            out(str(e))
+            return None
+        path = norm(path)
+        text = regions.read(path)
+        if text is None:
+            out('a region claim needs an existing file: %s' % path)
+            return None
+        if sym:
+            lines = regions.find_symbol(path, text, sym)
+            if not lines:
+                out('no single definition named %s in %s (use Class.method, or a line range #L<a>-<b>)' % (sym, path))
+                return None
+        n = len(regions.lines_of(text))
+        if lines[0] > max(n, 1):
+            out('%s has %d lines; %s starts after the end' % (path, n, spec))
+            return None
+        res.append({'path': path, 'spec': spec.strip(), 'sym': sym, 'lines': [lines[0], min(lines[1], max(n, 1))]})
+    return res
 
 
 def resolve_pid(spec):
@@ -113,25 +160,58 @@ def add(topic, by, desc='', ttl_min=120, pid=None, paths=(), share=False, renew=
         if renew and not cur:
             out('not held by you')
             return 1
-        paths = [norm(p) for p in paths if p.strip()] or (cur or {}).get('paths', [])
-        if paths and not share:
+        specs = [p for p in paths if p.strip()]
+        if specs:
+            regs = make_regions([p for p in specs if regions.is_region(p)], out)
+            if regs is None:
+                return 2
+            paths = [norm(p) for p in specs if not regions.is_region(p)]
+        else:
+            paths, regs = (cur or {}).get('paths', []), (cur or {}).get('regions', [])
+        for f in {r['path'] for r in regs}:
+            if regions.reanchor(s.claims, f):
+                s.changed = True
+        if (paths or regs) and not share:
             for k, c in s.claims.items():
                 if k == topic or c.get('by') == by:
                     continue
+                theirs = c.get('regions', [])
+                clash = None
                 for p in paths:
                     for q in c.get('paths', []):
                         if overlaps(p, q):
-                            out('PATH HELD by %s (%s, since %s): %s -- use --share to work there anyway'
-                                % (c['by'], k, core.hm(c['since']), q))
-                            s.events.append(('claim.conflict', dict(by=by, topic=topic, holder=c['by'],
-                                                                    holder_topic=k, path=q)))
-                            return 1
+                            clash = clash or (q, q)
+                    for r in theirs:
+                        if overlaps(r['path'], p):
+                            clash = clash or (regions.label(r), r['path'])
+                for mine in regs:
+                    for q in c.get('paths', []):
+                        if overlaps(mine['path'], q):
+                            clash = clash or (q, q)
+                    for r in theirs:
+                        if r['path'] == mine['path'] and regions.hits(tuple(mine['lines']), tuple(r['lines'])):
+                            clash = clash or (regions.label(r), r['path'])
+                if clash:
+                    what, where = clash
+                    out('PATH HELD by %s (%s, since %s): %s -- %s'
+                        % (c['by'], k, core.hm(c['since']), what,
+                           'claim other lines of the file (path#L<a>-<b> or path::symbol), or use --share'
+                           if what != where or regs else 'use --share to work there anyway'))
+                    s.events.append(('claim.conflict', dict(by=by, topic=topic, holder=c['by'],
+                                                            holder_topic=k, path=where, region=what if what != where else None)))
+                    return 1
         now = time.time()
         n = dict(cur or {})
         n.update(by=by, desc=desc or (cur or {}).get('desc', ''), since=(cur or {}).get('since', now),
                  until=now + ttl_min * 60)
         if paths:
             n['paths'] = paths
+        elif specs:
+            n.pop('paths', None)
+        if regs:
+            n['regions'] = regs
+        elif specs:
+            n.pop('regions', None)
         if lease_pid:
             n['pid'], n['pstart'] = lease_pid, procs.start_token(lease_pid)
         apid, kind = procs.agent_self()
@@ -144,8 +224,8 @@ def add(topic, by, desc='', ttl_min=120, pid=None, paths=(), share=False, renew=
         s.changed = True
         s.events.append(('claim.renew' if cur else 'claim.add',
                          dict(by=by, topic=topic, msg=n['desc'][:120], ttl=ttl_min, pid=n.get('pid'),
-                              paths=','.join(paths) or None)))
-        out('claimed %s' % topic)
+                              paths=','.join(paths + [r['spec'] for r in regs]) or None)))
+        out('claimed %s%s' % (topic, ''.join('\n  region %s' % regions.label(r) for r in regs)))
         return 0
 
 
@@ -166,6 +246,8 @@ def fmt(k, c):
     extra = ''
     if c.get('paths'):
         extra += ' [paths: %s]' % ', '.join(c['paths'])
+    if c.get('regions'):
+        extra += ' [regions: %s]' % ', '.join(regions.label(r) for r in c['regions'])
     if c.get('pid'):
         extra += ' [lease pid %s]' % c['pid']
     return '%s -- %s since %s, %s left: %s%s' % (k, c['by'], core.hm(c['since']), core.dur(c['until'] - time.time()),
@@ -197,16 +279,36 @@ def cmd_check(topic, out=print):
 def cmd_who(paths, out=print):
     d = snapshot()
     rc = 0
+    me = procs.default_by()
     for p in paths:
-        hits = holders_of(p, d)
+        try:
+            fp, sym, lines = regions.parse_spec(p)
+        except regions.SpecError as e:
+            out(str(e))
+            return 2
+        fp = norm(fp)
+        if sym:
+            lines = regions.find_symbol(fp, regions.read(fp) or '', sym)
+            if not lines:
+                out('no single definition named %s in %s' % (sym, fp))
+                return 2
+        hits = holders_of(fp, d)
         for k, c, q in hits:
             out('HELD by %s (%s, since %s): %s -- %s' % (c['by'], k, core.hm(c['since']), q, c.get('desc', '')))
             # someone looked and found it held: shows up in events/board/blame as "X waited for Y"
-            core.emit('claim.wait', by=procs.default_by(), topic=k, holder=c['by'], path=q)
-        if hits:
+            core.emit('claim.wait', by=me, topic=k, holder=c['by'], path=q)
+        rh = region_holders(fp, tuple(lines) if lines else None)
+        for k, c, r in rh:
+            out('HELD by %s (%s, since %s): %s -- %s' % (c['by'], k, core.hm(c['since']), regions.label(r),
+                                                        c.get('desc', '')))
+            core.emit('claim.wait', by=me, topic=k, holder=c['by'], path=fp, region=regions.label(r))
+        if hits or rh:
             rc = 1
+            if rh and not hits and not lines:
+                out('  (region claims: other lines of %s are free; claim them with %s#L<a>-<b> or %s::NAME)'
+                    % (fp, fp, fp))
         else:
-            out('free: %s' % norm(p))
+            out('free: %s%s' % (fp, '' if not lines else ' lines %d-%d' % tuple(lines)))
     return rc
 
 

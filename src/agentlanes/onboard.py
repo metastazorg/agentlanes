@@ -21,6 +21,9 @@ Other coding agents may be working on this machine at the same time. Coordinate 
    `{n} claim <short-topic> --paths <files-or-dirs> --pid self --desc "<one line: what you are doing>"`
    If it prints `HELD` or `PATH HELD`, do not edit those paths. Pick other work, or wait with
    `{n} events wait --kind claim.done --timeout 600` and try again.
+   Sharing one file with other agents: claim only the part you change, as `<file>::<function>` (or `Class.method`)
+   or `<file>#L<first>-<last>`. Two such claims on one file conflict only if their lines overlap; lines no one
+   claimed stay free. The edit hook refuses an edit that changes another agent's lines: then edit somewhere else.
 3. When finished (or when you give up), run `{n} release <short-topic>`.
    If you exit or crash, the claim ends by itself because of `--pid self`.
 4. Run heavy commands (full builds, full test suites, browsers, model runs) through a slot:
@@ -74,23 +77,37 @@ def _is_our_hook(h):
     return isinstance(h, dict) and ' hook claude-code' in str(h.get('command', '')) and NAME in str(h.get('command'))
 
 
+POST_MATCHER = 'Edit|Write|MultiEdit'
+PRE_TIMEOUT = 15      # seconds; the hook may wait up to $AGENTLANES_EDIT_WAIT (8 s) for a shared file's write lease
+
+
 def merge_settings(settings, command):
-    """Add our PreToolUse hook to a Claude Code settings dict in place. Returns 'added', 'updated' or 'present'."""
+    """Add our PreToolUse and PostToolUse hooks (same command) to a Claude Code settings dict in place.
+    PostToolUse ends the short write lease of a shared file and re-anchors region claims.
+    Returns 'added', 'updated' or 'present'."""
     hooks = settings.setdefault('hooks', {})
     if not isinstance(hooks, dict):
         raise ValueError('"hooks" in settings is not an object')
-    pre = hooks.setdefault('PreToolUse', [])
-    if not isinstance(pre, list):
-        raise ValueError('"hooks.PreToolUse" in settings is not a list')
-    for group in pre:
-        for h in (group.get('hooks') or []) if isinstance(group, dict) else []:
-            if _is_our_hook(h):
-                if h.get('command') == command:
-                    return 'present'
-                h['command'] = command
-                return 'updated'
-    pre.append({'matcher': HOOK_MATCHER, 'hooks': [{'type': 'command', 'command': command, 'timeout': 10}]})
-    return 'added'
+    result = []
+    for event, matcher, timeout in (('PreToolUse', HOOK_MATCHER, PRE_TIMEOUT), ('PostToolUse', POST_MATCHER, 10)):
+        groups = hooks.setdefault(event, [])
+        if not isinstance(groups, list):
+            raise ValueError('"hooks.%s" in settings is not a list' % event)
+        found = None
+        for group in groups:
+            for h in (group.get('hooks') or []) if isinstance(group, dict) else []:
+                if _is_our_hook(h):
+                    found = h
+        if found is None:
+            groups.append({'matcher': matcher, 'hooks': [{'type': 'command', 'command': command, 'timeout': timeout}]})
+            result.append('added' if event == 'PreToolUse' else 'updated')
+        elif found.get('command') != command or found.get('timeout', 0) < timeout:
+            found['command'] = command
+            found['timeout'] = max(int(found.get('timeout') or 0), timeout)
+            result.append('updated')
+        else:
+            result.append('present')
+    return 'added' if result[0] == 'added' else ('updated' if 'updated' in result else 'present')
 
 
 def _write(p, text):
@@ -296,6 +313,24 @@ def find_hooks(root):
     return found
 
 
+def _write_ttl():
+    from . import regions
+    return regions.WRITE_TTL
+
+
+def has_post_hook(root):
+    """Is our PostToolUse hook installed anywhere Claude Code reads settings from?"""
+    for p in _hook_files(root):
+        s = core.load_json(p, None)
+        if not isinstance(s, dict) or not isinstance(s.get('hooks'), dict):
+            continue
+        for group in s['hooks'].get('PostToolUse') or []:
+            for h in (group.get('hooks') or []) if isinstance(group, dict) else []:
+                if _is_our_hook(h):
+                    return True
+    return False
+
+
 def _hook_runs(command):
     """Feed the hook a harmless Edit on an unclaimed path; it must exit 0 with no deny."""
     probe = json.dumps({'hook_event_name': 'PreToolUse', 'tool_name': 'Edit',
@@ -424,6 +459,10 @@ def doctor(out=print):
         else:
             rep('FAIL', 'Claude Code hook in %s does not run: %s' % (p, why),
                 'make sure `%s` is on PATH for Claude Code, or rerun `%s init --claude-code`' % (NAME, NAME))
+    if hooks and not has_post_hook(root):
+        rep('warn', 'no PostToolUse hook: region claims (several agents in one file) still work, but each edit of a '
+            'shared file holds its write lease for %gs instead of ending it right away' % _write_ttl(),
+            'rerun `%s init --claude-code` (adds the PostToolUse hook)' % NAME)
     # MCP (project scope)
     mp = os.path.join(root, '.mcp.json')
     entry = None
