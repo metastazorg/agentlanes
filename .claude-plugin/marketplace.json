@@ -2,7 +2,7 @@
   "name": "stazlabs",
   "owner": {
     "name": "Staz Labs",
-    "url": "https://stazlabs.org"
+    "url": "https://stazlabs.com"
   },
   "metadata": {
     "description": "Staz Labs tools for running several AI coding agents on one machine."
