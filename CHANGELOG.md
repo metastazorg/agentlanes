@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1 (2026-12-06)
+
+- Package links point to the new home, github.com/stazlabs/agentlanes. Author is now Staz Labs. No code changes.
+
 ## 0.4.0 (2026-12-06)
 
 Several agents in one file (same-file mode, from the `same-file` branch):
