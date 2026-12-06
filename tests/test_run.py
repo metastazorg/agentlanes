@@ -21,6 +21,8 @@ except landlock.Unsupported:
     ABI = 0
 need_landlock = unittest.skipUnless(ABI >= 1, 'Landlock not available on this kernel')
 DENIED = ('Permission denied', 'Operation not permitted')
+if 1 <= ABI < 2:   # ABI 1 has no REFER right: a cross-directory link/rename is always refused with EXDEV
+    DENIED += ('Invalid cross-device link',)
 
 
 @need_landlock
