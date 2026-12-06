@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measurements behind DESIGN-same-file.md. Standard library + git only. Deterministic (fixed seeds).
+"""Measurements behind docs/DESIGN-same-file.md. Standard library + git only. Deterministic (fixed seeds).
 
   python3 tools/measure_same_file.py [anchor|race|merge|latency|all]
 

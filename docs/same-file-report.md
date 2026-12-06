@@ -35,7 +35,7 @@ Nothing pushed, tagged or published; version stays 0.3.5 (CHANGELOG has an "Unre
 | tests | 109 (22 new); 107 pass, 2 fail exactly as on untouched main in this sandbox (board: local TCP to 127.0.0.1 hangs here; Landlock ABI 1 on kernel 5.15 returns EXDEV, test expects EACCES) |
 
 Recording: `examples/same-file-three-agents/` (timelines, event log, before/after file, all runs). Design and the choice
-between the three directions: `DESIGN-same-file.md`. Reproduce: `tools/measure_same_file.py all`,
+between the three directions: `docs/DESIGN-same-file.md`. Reproduce: `tools/measure_same_file.py all`,
 `tools/same_file_demo.py regions|whole|rogue OUTDIR`.
 
 ## Decision

@@ -69,9 +69,11 @@ agentlanes run --allow-tmp --allow-common -- claude      # writes only in src/au
 | Command | What it does |
 |---|---|
 | `claim TOPIC [--paths a,b] [--pid self\|PID] [--desc T] [--ttl MIN] [--share]` | Take a named claim. Fails (exit 1) if another agent holds `TOPIC` or any overlapping path. A directory claim covers everything under it. A path may be part of a file, `file::symbol` or `file#L40-90`: see [Several agents in one file](#several-agents-in-one-file). `--share` allows overlap on purpose. |
-| `release TOPIC` | Drop your claim. `--force` drops someone else's. |
+| `release TOPIC [--note TEXT]` | Drop your claim. `--note` leaves a [handoff note](#handoff-notes) for the next agent on these paths. `--force` drops someone else's. |
 | `renew TOPIC [--ttl MIN]` | Extend your claim. |
 | `who PATH...` | Which claim covers these paths (exit 1 if any). `PATH` may be `file::symbol` or `file#L10-20`. |
+| `why PATH... [--json]` | Why an edit of PATH is refused: who holds it, how the claim ends, when it should be free, recent refusals, notes, the next command. See [below](#why-was-my-edit-refused). |
+| `notes [PATH] [--json]` | Handoff notes left on paths. |
 | `check TOPIC` / `list [--json]` / `reap` | Is a topic held; list live claims; drop dead and expired ones now. |
 
 Every claim expires after `--ttl` minutes (default 120). With `--pid`, the claim is a **lease**: it ends as soon as that
@@ -102,7 +104,49 @@ hook (written by `init --claude-code`) reports an edit that changed another agen
 who changed which lines. Under `agentlanes run` a region claim makes the whole file writable: Landlock works per file,
 so in a shared file the line boundaries come from the hook, not the kernel. Codex and Cursor edits to a file
 someone else holds regions in are refused (their hooks do not tell us lines). Design, measurements and limits:
-[DESIGN-same-file.md](DESIGN-same-file.md); a recorded run with three real agents: [examples/same-file-three-agents/](examples/same-file-three-agents/).
+[docs/DESIGN-same-file.md](docs/DESIGN-same-file.md); a recorded run with three real agents: [examples/same-file-three-agents/](examples/same-file-three-agents/).
+
+### Why was my edit refused?
+
+`agentlanes why PATH` puts together what is otherwise spread over `who`, `list`, `events` and `blame`, for the agent
+that was just refused (or a human wondering why nothing moves):
+
+```
+$ agentlanes why src/shop.py
+BLOCKED: /work/src/shop.py is held by claude-4242
+
+  claim "cart-totals" by claude-4242: add tax to cart totals
+    covers:  region /work/src/shop.py::add_item (L12-30)
+    held:    since 14:02:11 (6m)
+    ends:    when process 4242 exits (it is running), or at 22:02:11 at the latest (TTL, 7h53 left)
+    usually: claude-4242 keeps a claim 9m (median of 5 releases in 7 days); expected free around 14:11:20
+  14:07:40  codex-5150 was refused: Edit of lines 18-19 (held by claude-4242, claim "cart-totals")
+  handoff note from claude-3131 (claim "cart", 1h04 ago): totals are cents (int), never floats
+
+next:
+  wait for it:     agentlanes events wait --kind claim.done --topic cart-totals --timeout 900
+  or work beside:  lines outside the held regions are free; claim yours with /work/src/shop.py#L<a>-<b> or /work/src/shop.py::NAME
+  humans only:     agentlanes release cart-totals --force
+```
+
+It covers whole-file, directory and region claims (`why src/shop.py::checkout` answers for that function only), uses
+the hook's own idea of "mine" (so `why` and the hook never disagree), exits 1 when another agent holds the path, and
+has `--json`. The "usually" line is the median `held_s` of the holder's `claim.done` events. The hook's refusal
+message now ends with the `events wait` command for that claim and points to `why`. MCP tool: `why`.
+
+### Handoff notes
+
+An agent that stops in the middle of something can leave a note on the paths it held:
+
+```sh
+agentlanes release cart-totals --note "tax done; rounding test in test_cart.py still fails, see TODO in add_item"
+```
+
+The next agent that claims an overlapping path (or a region of the same file), or asks `who` or `why` about it, gets
+the note with who left it and when: `handoff note from claude-4242 (claim "cart-totals", 3m ago): ...`. Notes are not
+messages to one agent; they stay on the paths until a newer note on the same paths replaces them or they are older
+than `$AGENTLANES_NOTE_DAYS` (default 7). `agentlanes notes [PATH]` lists them, and the note is also kept in the
+`claim.done` event. Through MCP: `release` with `note`.
 
 ### Lanes: one worktree per agent
 
@@ -228,7 +272,7 @@ claude mcp add agentlanes -- agentlanes mcp
 agentlanes init --mcp
 ```
 
-Tools: `claim` (topic, paths, desc, ttl), `release`, `renew`, `who`, `list_claims`, `status`, `jobs` (list/add/take/done/drop),
+Tools: `claim` (topic, paths, desc, ttl), `release` (topic, note), `renew`, `who`, `why`, `list_claims`, `status`, `jobs` (list/add/take/done/drop),
 `lane` (new/list/done), `events`, `blame`. They run the same code as the CLI. A claim made through MCP lives as long as the agent that made it:
 when the agent exits, its claims are released. `HELD by ...` comes back as a normal answer, not a tool error, so the
 agent reads it and picks other work. Status: protocol and tools covered by tests (`tests/test_mcp.py`); the plugin
@@ -295,17 +339,19 @@ silently ignored". Teams that rely on claims for correctness should pick strict;
 - Claims are advisory for agents without a hook (see the table above).
 - **Same-file mode** (region claims) is enforced by the editor hook only; the kernel lane covers whole files, so a
   shell command inside `agentlanes run` can still change another agent's lines in a shared file. Symbol lookup outside
-  Python is a heuristic. See [DESIGN-same-file.md](DESIGN-same-file.md).
+  Python is a heuristic. See [docs/DESIGN-same-file.md](docs/DESIGN-same-file.md).
 - `events wait` and slot queues poll (0.2 s) instead of using inotify/kqueue; fine for tens of agents, not thousands.
 - The state directory must be on a local filesystem; `flock` over NFS/SMB is not reliable (`doctor` warns).
 - Windows is not supported (`fcntl.flock`, POSIX process groups).
 
 ## Platform support: what is tested where
 
-**Linux (tested).** All 71 tests pass on Linux aarch64 (kernel 6.8, Landlock ABI 4), Python 3.12, procps `ps`, with
-and without a systemd user session for the memory cap. The Claude Code hook and `agentlanes run` are each tested in a
-real Claude Code session. Landlock ABI 5 and 6 (device ioctl, `--isolate`) are unit-tested only: no such kernel was
-available. x86_64 uses the same Landlock syscall numbers but was not run.
+**Linux (tested).** 0.4.0: all 134 tests pass on Linux x86_64 (kernel 5.15, Landlock ABI 1), Python 3.10; 4 skip
+there (three Landlock tests that need ABI 2 or 3, and the board's HTTP test because that host blocked TCP to
+127.0.0.1). Up to 0.3.5 the suite (then 71 tests) passed on Linux aarch64 (kernel 6.8, Landlock ABI 4), Python 3.12, procps `ps`,
+with and without a systemd user session for the memory cap. The Claude Code hook and `agentlanes run` are each tested
+in a real Claude Code session. Landlock ABI 5 and 6 (device ioctl, `--isolate`) are unit-tested only: no such kernel
+was available.
 
 **macOS (separate `macos` workflow on GitHub macOS runners; passed with Python 3.10 and 3.12 on 11-24).** Every push runs the full unit suite, `agentlanes doctor`
 and `demo.sh` on macOS: the suite passes (the Landlock tests skip, as they should), and the demo blocks all three
@@ -365,7 +411,7 @@ files, `flock` and process start times. The command-line interface is meant to s
 python3 -m unittest discover -s tests -v
 ```
 
-71 tests. Most drive the real CLI in subprocesses: concurrent claims from 16 processes, lease end on holder death and
+134 tests. Most drive the real CLI in subprocesses: concurrent claims from 16 processes, lease end on holder death and
 pid reuse, TTL expiry, FIFO slot order, slot capacity, stale holder reclaim after SIGKILL, dead waiters, the memory
 watchdog, `events wait`, concurrent emitters, job requeue, the Claude Code, Codex and Cursor hooks, strict mode,
 `init` (fresh project, idempotency, merging into a `settings.json` that already has other hooks, invalid JSON left
@@ -376,6 +422,12 @@ work from inside; a claim taken inside does not widen the lane; nested runs only
 is removed; `--no-net`/`--allow-port` against a local TCP listener; events and exit codes. ABI degradation (ABI 1 to 6),
 the struct size per ABI and the unsupported-kernel paths (ENOSYS, disabled, not Linux, refuse vs `--best-effort`) are
 unit-tested without the kernel. Kernel tests skip themselves where Landlock is missing. `tests/test_portability.py` covers the `ps`-based and macOS code paths.
+`tests/test_same_file.py` covers region claims, re-anchoring, the line-level hook and the write lease;
+`tests/test_handoff_why.py` covers `why` and handoff notes (CLI and MCP); `tests/test_perf.py` checks that the faster
+paths (backwards event reads, memoised liveness, quiet slot polls) give the same answers as before.
+
+`python3 tools/bench.py [--src DIR]` times the hot paths as an agent feels them (hook, claim/release, slots, events,
+status, blame; real CLI processes, median and p90); point `--src` at a checkout of another version to compare.
 
 ## Renaming
 
