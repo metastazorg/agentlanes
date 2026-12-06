@@ -387,7 +387,7 @@ silently ignored". Teams that rely on claims for correctness should pick strict;
 
 ## Platform support: what is tested where
 
-**Linux (tested).** 0.4.0: all 134 tests pass on Linux aarch64 (kernel 6.8, Landlock ABI 4), Python 3.12, and on Linux
+**Linux (tested).** 0.4.0: all 139 tests pass on Linux aarch64 (kernel 6.8, Landlock ABI 4), Python 3.12, and on Linux
 x86_64 (Ubuntu 22.04 stock kernel 5.15, Landlock ABI 1), Python 3.10, where 4 skip (three Landlock tests that need ABI 2
 or 3, and the board's HTTP test where the host blocked TCP to 127.0.0.1). Tested with and without a systemd user session
 for the memory cap. The Claude Code hook and `agentlanes run` are each tested in a real Claude Code session. Landlock
@@ -453,7 +453,7 @@ files, `flock` and process start times. The command-line interface is meant to s
 python3 -m unittest discover -s tests -v
 ```
 
-134 tests, standard library only (no test extras to install). Most drive the real CLI in subprocesses: concurrent
+139 tests, standard library only (no test extras to install). Most drive the real CLI in subprocesses: concurrent
 claims from 16 processes, lease end on holder death and pid reuse, TTL expiry, FIFO slot order, slot capacity, stale holder reclaim after SIGKILL, dead waiters, the memory
 watchdog, `events wait`, concurrent emitters, job requeue, the Claude Code, Codex and Cursor hooks, strict mode,
 `init` (fresh project, idempotency, merging into a `settings.json` that already has other hooks, invalid JSON left
