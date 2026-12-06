@@ -30,14 +30,20 @@ TOOLS = [
              ttl_minutes={'type': 'integer', 'description': 'safety cap in minutes, default 480; the claim ends anyway when your agent exits'},
              share={'type': 'boolean', 'description': 'allow others to claim the same paths (read-mostly work)'}),
           required=['topic'])),
-    ('release', 'Release a topic you claimed, as soon as the work is done.',
-     dict(_S(topic=_str('the topic to release')), required=['topic'])),
+    ('release', 'Release a topic you claimed, as soon as the work is done. Leave a note for the next agent on these '
+                'paths if there is something it must know (unfinished parts, traps, failing tests).',
+     dict(_S(topic=_str('the topic to release'),
+             note=_str('optional handoff note, shown to the next agent that claims or asks about these paths')),
+          required=['topic'])),
     ('renew', 'Extend a claim you hold (for work that runs longer than its ttl).',
      dict(_S(topic=_str('the topic to renew'), ttl_minutes={'type': 'integer', 'description': 'new length, default 480'}),
           required=['topic'])),
     ('who', 'Which claims cover these paths (files, dirs, "file::symbol" or "file#L10-20"). Call before editing a '
             'file you did not claim.',
      dict(_S(paths={'type': 'array', 'items': {'type': 'string'}}), required=['paths'])),
+    ('why', 'Why an edit of this path is (or would be) refused: who holds it, since when, how the claim ends, when '
+            'it is expected to be free, recent refusals, handoff notes, and what to do next.',
+     dict(_S(path=_str('file or directory; also "file::symbol" or "file#L10-20"')), required=['path'])),
     ('list_claims', 'All active claims on this machine (JSON).', _S()),
     ('status', 'One screen: running agents, claims, slots, jobs and recent events.', _S()),
     ('jobs', 'The shared job queue. action=list shows open jobs; add/take/done/drop change it.',
@@ -77,7 +83,9 @@ def _argv(name, a):
             v.append('--share')
         return v
     if name == 'release':
-        return ['release', a['topic']]
+        return ['release', a['topic']] + (['--note', a['note']] if a.get('note') else [])
+    if name == 'why':
+        return ['why', a['path']]
     if name == 'renew':
         return ['renew', a['topic'], '--pid', _lease_pid(), '--ttl', str(int(a.get('ttl_minutes') or 480))]
     if name == 'who':

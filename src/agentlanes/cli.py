@@ -16,6 +16,9 @@ USAGE = """{n} {v} -- coordination for several coding agents on one machine
                                         share the file; only overlapping lines conflict)
   {n} release TOPIC [--by WHO]          {n} renew TOPIC [--ttl MIN]
   {n} who PATH...                       which claim covers these paths (exit 1 if any)
+  {n} why PATH... [--json]              why an edit there is refused: holder, until when, refusals, notes, next step
+  {n} release TOPIC --note TEXT         leave a handoff note on the claim's paths for the next agent
+  {n} notes [PATH] [--json]             handoff notes left on paths
   {n} check TOPIC | list [--json] | reap
   {n} slot NAME N [--wait SEC] [--mem-free MB] [--max-mem MB] -- COMMAND...
   {n} slots [NAME] [--json]             holders, stale holders, waiters
@@ -58,8 +61,15 @@ def p_claims(sub):
     a.add_argument('topic')
     a.add_argument('--by')
     a.add_argument('--force', action='store_true', help='release even if held by someone else')
+    a.add_argument('--note', help='handoff note for the next agent on these paths (shown by claim, who, why)')
     a = sub.add_parser('who')
     a.add_argument('paths', nargs='+')
+    a = sub.add_parser('why', help='why is an edit of PATH refused, by whom, until when, and what to do')
+    a.add_argument('paths', nargs='+')
+    a.add_argument('--json', action='store_true')
+    a = sub.add_parser('notes', help='handoff notes left on paths (release TOPIC --note TEXT)')
+    a.add_argument('path', nargs='?')
+    a.add_argument('--json', action='store_true')
     a = sub.add_parser('check')
     a.add_argument('topic')
     a = sub.add_parser('list')
@@ -411,9 +421,15 @@ def main(argv=None):
     if c in ('claim', 'renew'):
         return claims.add(o.topic, _by(o), o.desc, o.ttl, o.pid, [x for x in o.paths.split(',') if x] + o.path, o.share, renew=(c == 'renew'))
     if c == 'release':
-        return claims.release(o.topic, None if o.force else _by(o))
+        return claims.release(o.topic, None if o.force else _by(o), note=o.note)
     if c == 'who':
         return claims.cmd_who(o.paths)
+    if c == 'why':
+        from . import explain
+        return explain.cmd_why(o.paths, o.json)
+    if c == 'notes':
+        from . import notes
+        return notes.cmd_list(o.path, o.json)
     if c == 'check':
         return claims.cmd_check(o.topic)
     if c == 'list':

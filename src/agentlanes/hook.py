@@ -95,7 +95,7 @@ def _region_check(target, tool, ti, my_pid, my_name, me, snap):
                                   holder=c['by'], path=p, region=regions.label(r), tool=tool, lines=what)
                         return ('%s is held by %s (claim "%s": %s, since %s). Your edit changes %s there. Do not '
                                 'edit those lines: change only lines outside other agents\' regions (the rest of the '
-                                'file is free), or ask %s to release it; check with `%s who %s`.'
+                                'file is free), or wait until %s releases it; `%s why %s` says until when.'
                                 % (regions.label(r), c['by'], k, c.get('desc', ''), core.hm(c['since']), what,
                                    c['by'], core.NAME, target)), None
             extra = {'fp': {'%s|%d' % (k, i): regions.fingerprint(current, r['lines'])
@@ -127,9 +127,9 @@ def blocking_claim(targets, tool=None, ti=None, sid=None):
         k, c, q = hits[0]
         core.emit('claim.blocked', by=my_name or ('agent-%s' % my_pid if my_pid else None), topic=k,
                   holder=c['by'], path=target, tool=tool)
-        return ('%s is claimed by %s (claim "%s": %s, since %s). Do not edit it. Pick other work, or ask that agent '
-                'to release it; check with `%s who %s`.' % (q, c['by'], k, c.get('desc', ''), core.hm(c['since']),
-                                                             core.NAME, target))
+        return ('%s is claimed by %s (claim "%s": %s, since %s). Do not edit it. Pick other work, or wait for the '
+                'release (`%s events wait --kind claim.done --topic %s`); `%s why %s` says until when.'
+                % (q, c['by'], k, c.get('desc', ''), core.hm(c['since']), core.NAME, k, core.NAME, target))
     me = _me(my_pid, my_name, sid)
     changed = {}
     for target in targets:

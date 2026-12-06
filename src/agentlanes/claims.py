@@ -251,20 +251,44 @@ def add(topic, by, desc='', ttl_min=120, pid=None, paths=(), share=False, renew=
                          dict(by=by, topic=topic, msg=n['desc'][:120], ttl=ttl_min, pid=n.get('pid'),
                               paths=','.join(paths + [r['spec'] for r in regs]) or None)))
         out('claimed %s%s' % (topic, ''.join('\n  region %s' % regions.label(r) for r in regs)))
+        _show_notes(paths + [r['path'] for r in regs], out)
         return 0
 
 
-def release(topic, by=None, out=print):
+def release(topic, by=None, out=print, note=None):
+    """Drop TOPIC (BY=None: whoever holds it). NOTE: a handoff note for the next agent on the claim's paths."""
+    note = ' '.join(str(note).split()) if note else ''
     with Store() as s:
         c = s.claims.get(topic)
-        if c and (not by or c['by'] == by):
-            del s.claims[topic]
-            s.changed = True
-            s.events.append(('claim.done', dict(by=c['by'], topic=topic, held_s=int(time.time() - c['since']))))
-            out('released %s' % topic)
-            return 0
-        out('not held by you' if c else 'not held')
-        return 1
+        if not (c and (not by or c['by'] == by)):
+            if c:
+                out('not held by you: %s is held by %s (a human can drop it with `%s release %s --force`)'
+                    % (topic, c['by'], core.NAME, topic))
+            else:
+                out('not held: no live claim named %s (see `%s list`)' % (topic, core.NAME))
+            return 1
+        del s.claims[topic]
+        s.changed = True
+        s.events.append(('claim.done', dict(by=c['by'], topic=topic, held_s=int(time.time() - c['since']),
+                                            note=note[:200] or None)))
+    out('released %s' % topic)
+    if note:
+        from . import notes
+        files = list(c.get('paths', [])) + [r['path'] for r in c.get('regions', [])]
+        if files:
+            notes.add(c['by'], topic, note, files, [regions.label(r) for r in c.get('regions', [])])
+            out('  handoff note left on %s' % ', '.join(sorted(set(files))))
+        else:
+            out('  note kept in the event log only (the claim had no paths to attach it to)')
+    return 0
+
+
+def _show_notes(files, out):
+    if not files:
+        return
+    from . import notes
+    for n in notes.for_paths(files):
+        out('  ' + notes.fmt(n))
 
 
 def fmt(k, c):
@@ -337,6 +361,7 @@ def cmd_who(paths, out=print):
                     % (fp, fp, fp))
         else:
             out('free: %s%s' % (fp, '' if not lines else ' lines %d-%d' % tuple(lines)))
+        _show_notes([fp], out)
     return rc
 
 
