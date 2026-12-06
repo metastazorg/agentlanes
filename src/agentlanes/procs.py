@@ -1,10 +1,17 @@
 """Process helpers that work on Linux (/proc) and macOS (ps). No daemon, no state."""
 import os
 import re
-import subprocess
 import sys
 
 from . import core
+
+
+def __getattr__(name):
+    """`procs.subprocess` stays available (tests patch it) without importing subprocess on the hook's hot path."""
+    if name == 'subprocess':
+        import subprocess
+        return subprocess
+    raise AttributeError(name)
 
 # $AGENTLANES_NO_PROC=1 makes Linux use the portable `ps` code paths that macOS uses (for tests and odd systems).
 LINUX = (sys.platform.startswith('linux') and os.path.isdir('/proc/self')
@@ -31,6 +38,7 @@ PS_ENV = dict(os.environ, LC_ALL='C', LANG='C')
 
 def _ps(pid, *fields):
     """Run `ps -o f1= -o f2= ... -p PID` (one -o per field: portable to BSD/macOS and procps, never a header)."""
+    import subprocess
     argv = ['ps']
     for f in fields:
         argv += ['-o', f + '=']
@@ -66,12 +74,54 @@ def start_token(pid):
 
 
 def same_process(pid, token):
-    if not pid_alive(pid):
-        return False
-    if not token:
-        return True
-    now = start_token(pid)
-    return now is None or now == token   # unknown (ps/proc read failed): keep the lease rather than drop a live one
+    """Is PID still the process that had start token TOKEN? Unknown (ps or /proc unreadable): yes, keep the lease."""
+    if LINUX and token:
+        try:
+            pid = int(pid)
+            if pid <= 0:
+                return False
+            os.kill(pid, 0)
+        except (ValueError, TypeError, ProcessLookupError, OverflowError):
+            return False
+        except PermissionError:
+            pass
+        st = _read('/proc/%d/stat' % pid)     # one read answers "alive", "not a zombie" and "same start time"
+        if not st:
+            return False
+        f = st.rsplit(')', 1)[-1].split()
+        return f[:1] != ['Z'] and (len(f) < 20 or f[19] == token)
+    if not LINUX and token:
+        try:
+            pid = int(pid)
+            if pid <= 0:
+                return False
+            os.kill(pid, 0)
+        except (ValueError, TypeError, ProcessLookupError, OverflowError):
+            return False
+        except PermissionError:
+            pass
+        out = _ps(pid, 'stat', 'lstart')      # one `ps` instead of two: this runs for every lease on every check
+        if not out:
+            return True
+        stat, _, lstart = out.partition(' ')
+        if stat.startswith('Z'):
+            return False
+        lstart = lstart.strip()
+        return not lstart or lstart == token
+    return pid_alive(pid)
+
+
+class Liveness:
+    """same_process() memoised for one pass over many records (several claims often share one agent pid)."""
+
+    def __init__(self):
+        self.seen = {}
+
+    def __call__(self, pid, token):
+        k = (pid, token)
+        if k not in self.seen:
+            self.seen[k] = same_process(pid, token)
+        return self.seen[k]
 
 
 def parent_and_argv(pid):
@@ -158,8 +208,38 @@ def _etime(s):
     return (int(days) if days else 0) * 86400 + parts[0] * 3600 + parts[1] * 60 + parts[2]
 
 
+def _proc_table():
+    """process_table() from /proc (Linux): no `ps` process to start, about 3x faster. None if /proc is unusable."""
+    try:
+        hz = os.sysconf('SC_CLK_TCK')
+        page_kb = os.sysconf('SC_PAGE_SIZE') // 1024
+        with open('/proc/uptime') as fh:
+            uptime = float(fh.read().split()[0])
+        pids = [int(d) for d in os.listdir('/proc') if d.isdigit()]
+    except (OSError, ValueError):
+        return None
+    table = {}
+    for pid in pids:
+        st = _read('/proc/%d/stat' % pid)
+        if not st:
+            continue
+        f = st.rsplit(')', 1)[-1].split()
+        try:
+            ppid, start, rss = int(f[1]), int(f[19]), int(f[21])
+        except (IndexError, ValueError):
+            continue
+        argv = [a for a in _read('/proc/%d/cmdline' % pid).split('\0') if a]
+        table[pid] = {'ppid': ppid, 'rss_kb': rss * page_kb, 'age_s': max(0, int(uptime - start / hz)), 'argv': argv}
+    return table
+
+
 def process_table():
-    """{pid: {'ppid', 'rss_kb', 'age_s', 'argv'}} for every process (one `ps` call)."""
+    """{pid: {'ppid', 'rss_kb', 'age_s', 'argv'}} for every process (/proc on Linux, else one `ps` call)."""
+    if LINUX:
+        t = _proc_table()
+        if t:
+            return t
+    import subprocess
     try:
         argv = ['ps', '-ax']
         for f in ('pid', 'ppid', 'rss', 'etime', 'args'):
@@ -195,7 +275,8 @@ def tree_rss_kb(root, table):
     return tot
 
 
-def list_agents(include_sub=False):
+def list_agents(include_sub=False, with_cwd=True):
+    """Coding-agent processes. WITH_CWD=False skips the working directory (on macOS one `lsof` per agent)."""
     table = process_table()
     names = known_agents()
     agents = {p: agent_kind(i['argv'], names) for p, i in table.items()}
@@ -211,7 +292,7 @@ def list_agents(include_sub=False):
             anc, hops = table[anc]['ppid'], hops + 1
         if parent_agent and not include_sub:
             continue
-        cwd = process_cwd(p)
+        cwd = process_cwd(p) if with_cwd else None
         out.append({'pid': p, 'kind': k, 'parent_agent': parent_agent, 'age_s': table[p]['age_s'],
                     'mem_mb': tree_rss_kb(p, table) // 1024, 'cwd': cwd,
                     'headless': any(a in ('-p', '--print', 'exec') for a in table[p]['argv'][1:3])})
@@ -225,6 +306,7 @@ def process_cwd(pid):
             return os.readlink('/proc/%d/cwd' % pid)
         except OSError:
             return None
+    import subprocess
     try:
         out = subprocess.run(['lsof', '-a', '-p', str(int(pid)), '-d', 'cwd', '-Fn'], capture_output=True, text=True,
                              timeout=5, env=PS_ENV).stdout
@@ -248,6 +330,7 @@ def mem_available_mb():
     if LINUX:
         m = re.search(r'MemAvailable:\s+(\d+)', _read('/proc/meminfo'))
         return int(m.group(1)) // 1024 if m else None
+    import subprocess
     try:
         out = subprocess.run(['vm_stat'], capture_output=True, text=True, timeout=5, env=PS_ENV).stdout
     except Exception:

@@ -20,7 +20,8 @@ import time
 from . import core, procs
 
 NAME_RE = re.compile(r'^[A-Za-z0-9._-]{1,40}$')
-POLL = 0.25
+POLL = 0.25         # waiters behind the head of the queue
+HEAD_POLL = 0.03    # the head of the queue: it gets the next free slot, so it looks often (cheap: no write)
 
 
 def slot_dir(name):
@@ -70,9 +71,14 @@ def status(name, clean=True):
     return out
 
 
+def _valid(q):
+    return [w for w in q if isinstance(w, dict) and isinstance(w.get('pid'), int)] if isinstance(q, list) else []
+
+
 def waiters(name):
-    q = core.load_json(os.path.join(slot_dir(name), 'queue.json'), [])
-    return [w for w in q if procs.same_process(w['pid'], w.get('pstart'))]
+    q = _valid(core.load_json(os.path.join(slot_dir(name), 'queue.json'), []))
+    alive = procs.Liveness()
+    return [w for w in q if alive(w['pid'], w.get('pstart'))]
 
 
 def all_names():
@@ -87,24 +93,30 @@ def _queue(name, fn):
     """Run fn(list) under the queue lock with dead waiters pruned; saves the list fn leaves behind."""
     qf = os.path.join(slot_dir(name), 'queue.json')
     with core.locked(qf):
-        q = [w for w in core.load_json(qf, []) if procs.same_process(w['pid'], w.get('pstart'))]
+        raw = core.load_json(qf, [])
+        alive = procs.Liveness()
+        q = [w for w in _valid(raw) if alive(w['pid'], w.get('pstart'))]
+        before = list(q)
         res = fn(q)
-        core.save_json(qf, q)
+        if q != before or q != raw:          # most polls change nothing: no write, no fsync
+            core.save_json(qf, q, durable=False)
         return res
 
 
 def acquire(name, n, wait_s, by):
     """Block in FIFO order until a slot is free. Returns (slot_no, fd) or (None, None) on timeout."""
     me = {'pid': os.getpid(), 'pstart': procs.start_token(os.getpid()), 'by': by, 't': time.time()}
-    _queue(name, lambda q: q.append(me))
     d = slot_dir(name)
     deadline = time.time() + wait_s
+    head = [False]
 
     def attempt(q):
         if not q or q[0]['pid'] != me['pid']:
             if not any(w['pid'] == me['pid'] for w in q):   # pruned by mistake (pid check race): rejoin at the end
                 q.append(me)
+            head[0] = False
             return None
+        head[0] = True
         for i in range(1, n + 1):
             fd = _try_lock(os.path.join(d, '%d.lock' % i))
             if fd is not None:
@@ -114,15 +126,18 @@ def acquire(name, n, wait_s, by):
 
     def leave(q):
         q[:] = [w for w in q if w['pid'] != me['pid']]
+    def join(q):        # join and try at once: an uncontended acquire is one locked read and no queue write
+        q.append(me)
+        return attempt(q)
     try:
-        while True:
-            got = _queue(name, attempt)
-            if got:
-                return got
+        got = _queue(name, join)
+        while not got:
             if time.time() > deadline:
                 _queue(name, leave)
                 return None, None
-            time.sleep(POLL)
+            time.sleep(HEAD_POLL if head[0] else POLL)
+            got = _queue(name, attempt)
+        return got
     except BaseException:
         _queue(name, leave)
         raise
@@ -187,14 +202,19 @@ def run(name, n, cmd, wait_s=1800, mem_free_mb=0, max_mem_mb=0, by=None, out=Non
         envv['%s_SLOT' % core.ENV] = str(slot_no)
         wf = os.path.join(slot_dir(name), '%d.who' % slot_no)
         t0 = time.time()
-        core.save_json(wf, {'pid': None, 'wrapper': os.getpid(), 'by': by, 'cmd': cmd_s, 'since': t0})
+        core.save_json(wf, {'pid': None, 'wrapper': os.getpid(), 'by': by, 'cmd': cmd_s, 'since': t0}, durable=False)
         try:
             proc = subprocess.Popen(argv, pass_fds=(fd,), env=envv, start_new_session=watchdog)
         except OSError as e:
-            out('slot: cannot run %s: %s' % (cmd[0], e))
-            os.remove(wf)
+            out('slot %s: cannot run %s: %s' % (name, cmd[0], e.strerror or e))
+            try:
+                os.remove(wf)
+            except OSError:
+                pass
+            core.emit('slot.release', by=by, topic='%s/%d' % (name, slot_no), rc=127, msg='cannot run: %s' % cmd_s)
             return 127
-        core.save_json(wf, {'pid': proc.pid, 'wrapper': os.getpid(), 'by': by, 'cmd': cmd_s, 'since': t0})
+        core.save_json(wf, {'pid': proc.pid, 'wrapper': os.getpid(), 'by': by, 'cmd': cmd_s, 'since': t0},
+                       durable=False)
         core.emit('slot.acquire', by=by, topic='%s/%d' % (name, slot_no), msg=cmd_s, pid=proc.pid,
                   wait_s=round(t0 - t_start, 1))
         killed = []

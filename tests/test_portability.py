@@ -120,10 +120,19 @@ class FakeMac(unittest.TestCase):
         run, _ = self.fake_run({'ps': lambda a: 'Z+\n' if 'stat=' in a else 'Tue Nov 24 01:00:00 2026\n'})
         with mock.patch.object(procs.subprocess, 'run', run):
             self.assertFalse(procs.pid_alive(os.getpid()))
-        run, _ = self.fake_run({'ps': lambda a: 'S\n' if 'stat=' in a else 'Tue Nov 24 01:00:00 2026\n'})
+        def bsd_ps(argv):   # prints the requested fields in order, like BSD ps with one -o per field
+            vals = {'stat=': 'S', 'lstart=': 'Tue Nov 24 01:00:00 2026'}
+            return ' '.join(vals[a] for a in argv if a in vals) + '\n'
+        run, calls = self.fake_run({'ps': bsd_ps})
         with mock.patch.object(procs.subprocess, 'run', run):
             self.assertFalse(procs.same_process(os.getpid(), 'Mon Nov 23 22:13:53 2026'))
             self.assertTrue(procs.same_process(os.getpid(), 'Tue Nov 24 01:00:00 2026'))
+        # one `ps` per check (stat and lstart together), not two
+        self.assertEqual([c[0][:5] for c in calls][-1], ['ps', '-o', 'stat=', '-o', 'lstart='])
+        self.assertEqual(len(calls), 2)
+        run, _ = self.fake_run({'ps': lambda a: 'Z+ Tue Nov 24 01:00:00 2026\n'})
+        with mock.patch.object(procs.subprocess, 'run', run):
+            self.assertFalse(procs.same_process(os.getpid(), 'Tue Nov 24 01:00:00 2026'))
 
     def test_agent_self_walks_ps(self):
         tree = {os.getppid(): (500, ['/bin/zsh', '-c', 'agentlanes claim x']),

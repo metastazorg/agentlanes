@@ -19,8 +19,9 @@ def _load():
     if not isinstance(q, dict) or 'items' not in q:
         q = {'next': 1, 'items': []}
     events = []
+    alive = procs.Liveness()
     for j in q['items']:
-        if j['state'] == 'taken' and j.get('pid') and not procs.same_process(j['pid'], j.get('pstart')):
+        if j['state'] == 'taken' and j.get('pid') and not alive(j['pid'], j.get('pstart')):
             events.append(('job.requeue', dict(by=j.get('taken_by'), topic='#%d' % j['id'], msg=j['title'])))
             j.update(state='waiting', requeued=j.get('requeued', 0) + 1)
             for k in ('pid', 'pstart', 'taken_by', 'taken_at'):

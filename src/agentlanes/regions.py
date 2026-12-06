@@ -19,14 +19,14 @@ stay free, like files nobody claimed.
 A short per-file write lease (taken by the PreToolUse hook, released by PostToolUse, or after a few seconds) makes
 each tool call's read-modify-write of a shared file atomic with respect to the other agents' tool calls.
 """
-import ast
-import difflib
-import hashlib
 import os
 import re
 import time
 
 from . import core
+
+# ast, difflib and hashlib are imported inside the functions that need them: most hook calls touch files without
+# region claims and never get that far.
 
 SPEC_RE = re.compile(r'^(?P<path>.+?)(?:#L(?P<a>\d+)(?:-L?(?P<b>\d+))?|::(?P<sym>[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*))$')
 
@@ -101,6 +101,7 @@ METHOD_RE = r'^(?P<ind>[ \t]*)(?:(?:public|private|protected|static|async|get|se
 
 def py_symbols(text):
     """{qualified name: (first line, last line)} for Python functions/classes; None if the text does not parse."""
+    import ast
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
@@ -187,6 +188,7 @@ def find_symbol(path, text, sym):
 # ------------------------------------------------------------------ diff mapping
 
 def opcodes(old_lines, new_lines):
+    import difflib
     return difflib.SequenceMatcher(None, old_lines, new_lines, autojunk=False).get_opcodes()
 
 
@@ -297,6 +299,7 @@ def edit_changes(tool, ti, current):
 # ------------------------------------------------------------------ snapshots + re-anchoring (call under the claims lock)
 
 def _snap_file(path):
+    import hashlib
     return core.path('regions', hashlib.sha1(path.encode('utf-8', 'surrogateescape')).hexdigest()[:20] + '.snap')
 
 
@@ -352,6 +355,7 @@ def reanchor(claims, path, current=None):
 
 
 def fingerprint(text, lines):
+    import hashlib
     s, e = lines
     return hashlib.sha1(''.join(lines_of(text)[max(s - 1, 0):max(e, 0)]).encode('utf-8', 'surrogateescape')).hexdigest()[:16]
 
@@ -365,6 +369,18 @@ def _locks_file():
 WRITE_TTL = 5.0     # seconds a write lease lives without PostToolUse (Claude Code writes within ms of the hook)
 
 
+def _lease_free(cur, me, now):
+    """A lease is free when it is missing, expired, ours, or its holder's agent process is gone (a crash between
+    PreToolUse and PostToolUse must not make the other agents wait out WRITE_TTL)."""
+    if not cur or cur.get('until', 0) <= now or cur.get('me') == me:
+        return True
+    pid = cur.get('pid')
+    if pid:
+        from . import procs
+        return not procs.pid_alive(pid)
+    return False
+
+
 def write_lease(path, me, wait=None, extra=None):
     """Take the short write lease on PATH for ME (a string). Waits up to WAIT seconds. Returns (ok, holder)."""
     wait = float(core.env('EDIT_WAIT', 8) if wait is None else wait)
@@ -376,10 +392,10 @@ def write_lease(path, me, wait=None, extra=None):
             d = d if isinstance(d, dict) else {}
             now = time.time()
             cur = d.get(path)
-            if not cur or cur.get('until', 0) <= now or cur.get('me') == me:
+            if _lease_free(cur, me, now):
                 d = {k: v for k, v in d.items() if isinstance(v, dict) and v.get('until', 0) > now}
                 d[path] = dict(me=me, until=now + WRITE_TTL, since=now, **(extra or {}))
-                core.save_json(f, d)
+                core.save_json(f, d, durable=False)     # lives for seconds: no fsync on every edit
                 return True, None
         if time.time() >= deadline:
             return False, cur
@@ -396,6 +412,6 @@ def write_release(path, me):
         if not cur or cur.get('me') != me:
             return None
         del d[path]
-        core.save_json(f, d)
+        core.save_json(f, d, durable=False)
         return cur
 

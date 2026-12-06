@@ -27,19 +27,38 @@ def overlaps(a, b):
     return a == b or a.startswith(b.rstrip('/') + '/') or b.startswith(a.rstrip('/') + '/')
 
 
-def _dead(c):
-    return bool(c.get('pid')) and not procs.same_process(c['pid'], c.get('pstart'))
+def _dead(c, alive=procs.same_process):
+    return bool(c.get('pid')) and not alive(c['pid'], c.get('pstart'))
+
+
+def _num(x, default):
+    return x if isinstance(x, (int, float)) and not isinstance(x, bool) else default
+
+
+def _clean(c, now):
+    """A hand-edited or truncated record must not crash every command: fill in what the code relies on.
+    (A record without an owner still protects its paths, as held by '?'.)"""
+    if isinstance(c.get('by'), str) and isinstance(c.get('since'), (int, float)) and \
+            isinstance(c.get('until'), (int, float)):
+        return c
+    c = dict(c)
+    c['by'] = c['by'] if isinstance(c.get('by'), str) and c['by'] else '?'
+    c['until'] = _num(c.get('until'), 0)
+    c['since'] = _num(c.get('since'), min(now, c['until']))
+    return c
 
 
 def _split(d):
     now = time.time()
     live, dropped = {}, {}
+    alive = procs.Liveness()          # one liveness check per lease pid, however many claims share it
     for k, c in d.items():
         if not isinstance(c, dict):
             continue
-        if c.get('until', 0) <= now:
+        c = _clean(c, now)
+        if c['until'] <= now:
             dropped[k] = (c, 'expire')
-        elif _dead(c):
+        elif _dead(c, alive):
             dropped[k] = (c, 'reap')
         else:
             live[k] = c
@@ -260,9 +279,12 @@ def fmt(k, c):
                                                 c.get('desc', ''), extra)
 
 
-def cmd_list(as_json=False, out=print):
-    with Store() as s:
-        d = dict(s.claims)
+def cmd_list(as_json=False, out=print, claims=None):
+    if claims is None:
+        with Store() as s:
+            d = dict(s.claims)
+    else:
+        d = dict(claims)
     if as_json:
         out(json.dumps(d, ensure_ascii=False, indent=1))
     elif not d:

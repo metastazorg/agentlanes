@@ -61,7 +61,7 @@ tick();setInterval(tick,2000);
 
 def state():
     now = time.time()
-    rows = procs.list_agents(False)
+    rows = procs.list_agents(False, with_cwd=False)
     cl = claims.snapshot()
     for a in rows:
         a['claims'] = sorted(k for k, c in cl.items() if a['pid'] in (c.get('apid'), c.get('pid')))
@@ -69,7 +69,7 @@ def state():
     for n in slots.all_names():
         sl.append({'name': n, 'waiting': len(slots.waiters(n)),
                    'slots': [{'no': i, 'state': st, 'who': who} for i, st, who in slots.status(n, clean=False)]})
-    evs = list(core.read_events(since=now - 86400))[-30:]
+    evs = core.recent_events(30, since=now - 86400)
     try:
         ln = lanes.listing()
     except (OSError, ValueError):

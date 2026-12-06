@@ -1,12 +1,13 @@
 """Command-line interface. Exit codes: 0 ok, 1 held/conflict/not found, 2 usage, 75 slot timeout, 124 wait timeout."""
-import argparse
-import collections
 import json
 import os
 import sys
 import time
 
-from . import NAME, __version__, claims, core, hook, jobs, onboard, procs, slots
+from . import NAME, __version__, core
+
+# Everything else is imported where it is used: the editor hook runs on every edit of every agent, and its start-up
+# time is mostly imports (argparse, subprocess, threading, ast, difflib ... are not needed to answer it).
 
 USAGE = """{n} {v} -- coordination for several coding agents on one machine
 
@@ -37,6 +38,7 @@ State: {state}   (override: --state-dir or ${e}_STATE_DIR)
 
 
 def _by(o):
+    from . import procs
     return o.by or procs.default_by()
 
 
@@ -66,6 +68,7 @@ def p_claims(sub):
 
 
 def p_events():
+    import argparse
     a = argparse.ArgumentParser(prog='%s events' % NAME)
     a.add_argument('action', choices=['emit', 'tail', 'stats', 'wait'])
     a.add_argument('rest', nargs='*')
@@ -89,6 +92,8 @@ def events_cmd(o):
         kv = dict(x.split('=', 1) for x in o.rest[1:] if '=' in x)
         return 0 if core.emit(o.rest[0], by=_by(o), topic=o.topic, msg=o.msg, **kv) else 1
     show = (lambda e: json.dumps(e, ensure_ascii=False)) if o.json else core.fmt_event
+    if o.kind == '':
+        o.kind = None
 
     def match(e):
         return ((not o.kind or str(e.get('kind', '')).startswith(o.kind)) and (not o.topic or e.get('topic') == o.topic)
@@ -129,9 +134,11 @@ def events_cmd(o):
         return follow(time.time() + o.timeout, first_only=True)
     since = time.time() - core.parse_age(o.since) if o.since else None
     if o.action == 'stats':
+        import collections
         since = since or time.time() - 86400
         kinds, actors = collections.Counter(), collections.Counter()
-        for e in core.read_events(since=since, kind=o.kind, by=o.by):
+        for e in core.recent_events(None, since=since, match=lambda e: (
+                (not o.kind or str(e.get('kind', '')).startswith(o.kind)) and (not o.by or e.get('by') == o.by))):
             kinds[e.get('kind')] += 1
             actors[e.get('by', '-')] += 1
         if o.json:
@@ -141,7 +148,7 @@ def events_cmd(o):
             print('%6d  %s' % (n, k))
         print('by: ' + (', '.join('%s %d' % x for x in actors.most_common(12)) or '-'))
         return 0
-    for e in [e for e in core.read_events(since=since) if match(e)][-o.n:]:
+    for e in core.recent_events(o.n if o.n > 0 else None, since=since, match=match):
         print(show(e))
     if o.follow:
         try:
@@ -166,6 +173,7 @@ def p_jobs(sub):
 
 
 def jobs_cmd(o):
+    from . import jobs
     if o.action == 'list':
         return jobs.cmd_list(o.all, o.json)
     if o.action == 'add':
@@ -173,7 +181,11 @@ def jobs_cmd(o):
             print('usage: %s jobs add TITLE' % NAME, file=sys.stderr)
             return 2
         return jobs.add(o.arg, o.prio, o.note, o.by)
-    jid = int(o.arg.lstrip('#')) if o.arg else None
+    try:
+        jid = int(o.arg.lstrip('#')) if o.arg else None
+    except ValueError:
+        print('%s jobs %s: job id must be a number like 12 or #12, got %r' % (NAME, o.action, o.arg), file=sys.stderr)
+        return 2
     if o.action == 'take':
         return jobs.take(jid, o.by, o.pid)
     if jid is None:
@@ -182,16 +194,18 @@ def jobs_cmd(o):
     return jobs.finish(jid, 'done' if o.action == 'done' else 'dropped', o.by, o.result or o.why)
 
 
-def agents_rows(include_sub=False):
-    rows = procs.list_agents(include_sub)
-    cl = claims.snapshot()
+def agents_rows(include_sub=False, cl=None, with_cwd=True):
+    from . import claims, procs
+    rows = procs.list_agents(include_sub, with_cwd=with_cwd)
+    cl = claims.snapshot() if cl is None else cl
     for a in rows:
         a['claims'] = sorted(k for k, c in cl.items() if a['pid'] in (c.get('apid'), c.get('pid')))
     return rows
 
 
-def agents_cmd(o, out=print):
-    rows = agents_rows(o.all)
+def agents_cmd(o, out=print, cl=None):
+    from . import procs
+    rows = agents_rows(o.all, cl, with_cwd=getattr(o, 'json', False))
     if getattr(o, 'json', False):
         out(json.dumps(rows, indent=1))
         return 0
@@ -205,15 +219,25 @@ def agents_cmd(o, out=print):
     return 0
 
 
+_RP = {}
+
+
 def _rp(x):
-    return os.path.realpath(x).rstrip("/") or "/"
+    """realpath, cached: the same few paths come back thousands of times in a long event log."""
+    r = _RP.get(x)
+    if r is None:
+        r = _RP[x] = os.path.realpath(x).rstrip('/') or '/'
+    return r
+
+
+BLAME_KINDS = ('edit', 'claim.blocked', 'claim.wait', 'region.clobbered')
 
 
 def blame_cmd(o):
     p = os.path.realpath(os.path.expanduser(o.path)).rstrip('/') or '/'
-    rows = [e for e in core.read_events(since=time.time() - o.days * 86400)
-            if e.get('kind') in ('edit', 'claim.blocked', 'claim.wait', 'region.clobbered') and e.get('path')
-            and (_rp(e['path']) == p or _rp(e['path']).startswith(p + '/'))]
+    rows = [e for e in core.read_events(since=time.time() - o.days * 86400, contains='"path": ')
+            if e.get('kind') in BLAME_KINDS and isinstance(e.get('path'), str)
+            and (_rp(e['path']) == p or _rp(e['path']).startswith(p.rstrip('/') + '/'))]
     if not rows:
         print('no recorded edits under %s in the last %g days (edits are recorded by the editor hook)' % (p, o.days))
         return 1
@@ -244,16 +268,19 @@ def status_cmd(o):
 
 
 def _status_once():
+    import argparse
+    from . import claims, jobs, procs, slots
+    cl = claims.snapshot()
     print('== agents')
-    agents_cmd(argparse.Namespace(all=False, json=False), out=lambda s: print('  ' + s))
+    agents_cmd(argparse.Namespace(all=False, json=False), out=lambda s: print('  ' + s), cl=cl)
     print('== claims')
-    claims.cmd_list(out=lambda s: print('  ' + s))
+    claims.cmd_list(out=lambda s: print('  ' + s), claims=cl)
     print('== slots')
     slots.cmd_status(out=lambda s: print('  ' + s))
     print('== jobs')
     jobs.cmd_list(out=lambda s: print('  ' + s))
     print('== recent events')
-    evs = list(core.read_events(since=time.time() - 86400))[-8:]
+    evs = core.recent_events(8, since=time.time() - 86400)
     for e in evs:
         print('  ' + core.fmt_event(e))
     if not evs:
@@ -269,6 +296,8 @@ def slot_cmd(argv):
         print('usage: %s slot NAME N [--wait SEC] [--mem-free MB] [--max-mem MB] [--by WHO] -- COMMAND...' % NAME,
               file=sys.stderr)
         return 2
+    import argparse
+    from . import slots
     i = argv.index('--')
     head, cmd = argv[:i], argv[i + 1:]
     a = argparse.ArgumentParser(prog='%s slot' % NAME)
@@ -297,6 +326,14 @@ def main(argv=None):
     if argv[0] in ('-V', '--version'):
         print(NAME, __version__)
         return 0
+    if argv[0] == 'hook':                      # hot path: every edit of every agent; keep it first and lean
+        from . import hook
+        fn = hook.ADAPTERS.get(argv[1] if len(argv) > 1 else '')
+        if not fn:
+            print('usage: %s hook %s' % (NAME, '|'.join(hook.ADAPTERS)), file=sys.stderr)
+            return 2
+        return fn()
+    import argparse
     if argv[0] == 'slot':
         return slot_cmd(argv[1:])
     if argv[0] == 'board':
@@ -336,6 +373,7 @@ def main(argv=None):
         from . import run
         return run.main(argv[1:])
     if argv[0] == 'init':
+        from . import onboard
         a = argparse.ArgumentParser(prog='%s init' % NAME, description='Set up the current directory (idempotent).')
         a.add_argument('--claude-code', action='store_true', help='merge the PreToolUse hook into .claude/settings.json')
         a.add_argument('--strict', action='store_true', help='hook denies edits when %s is missing or broken' % NAME)
@@ -346,16 +384,12 @@ def main(argv=None):
         o = a.parse_args(argv[1:])
         return onboard.init(None, o.claude_code, o.agents_md, o.claude_md, o.cursor, o.strict, mcp=o.mcp)
     if argv[0] == 'doctor':
+        from . import onboard
         return onboard.doctor()
     if argv[0] == 'events':
         return events_cmd(p_events().parse_intermixed_args(argv[1:]))
-    if argv[0] == 'hook':
-        fn = hook.ADAPTERS.get(argv[1] if len(argv) > 1 else '')
-        if not fn:
-            print('usage: %s hook %s' % (NAME, '|'.join(hook.ADAPTERS)), file=sys.stderr)
-            return 2
-        return fn()
 
+    from . import claims, slots
     ap = argparse.ArgumentParser(prog=NAME, usage=USAGE.format(n=NAME, v=__version__, e=core.ENV, state='...'))
     sub = ap.add_subparsers(dest='cmd')
     p_claims(sub)

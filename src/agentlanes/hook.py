@@ -60,13 +60,13 @@ def _me(my_pid, my_name, sid=None):
     return 'sid:%s' % sid if sid else '%s/%s' % (my_pid or os.getppid(), my_name or '')
 
 
-def _region_check(target, tool, ti, my_pid, my_name, me):
+def _region_check(target, tool, ti, my_pid, my_name, me, snap):
     """Deny reason for an edit of TARGET against other agents' region claims, or None. May take the write lease."""
     p = os.path.realpath(target)
-    if not regions.regions_on(claims.snapshot(), p):
+    if not regions.regions_on(snap, p):
         return None, None
     who = my_name or 'agent-%s' % (my_pid or '?')
-    ok, holder = regions.write_lease(p, me, extra={'who': who})
+    ok, holder = regions.write_lease(p, me, extra={'who': who, 'pid': my_pid})
     if not ok:
         return ('%s is being written by another agent right now (%s); nothing was changed. Retry this edit in a '
                 'few seconds.' % (target, (holder or {}).get('who') or 'unknown')), None
@@ -107,7 +107,7 @@ def _region_check(target, tool, ti, my_pid, my_name, me):
                     if not r.get('sym') and regions.hits(span, tuple(r['lines'])):
                         extra['grow'] = [k, c['regions'].index(r), o]
                         break
-            regions.write_lease(p, me, wait=0, extra=dict(extra, who=who))
+            regions.write_lease(p, me, wait=0, extra=dict(extra, who=who, pid=my_pid))
             keep = True
             return None, ch
     finally:
@@ -119,8 +119,9 @@ def blocking_claim(targets, tool=None, ti=None, sid=None):
     """Return a deny reason if any of TARGETS is covered by another agent's claim, else None."""
     my_pid, _ = procs.agent_self()
     my_name = core.env('AGENT')
+    snap = claims.snapshot()          # one locked read for the whole call (it used to be one or two per target)
     for target in targets:
-        hits = [(k, c, q) for k, c, q in claims.holders_of(target) if not _mine(c, my_pid, my_name)]
+        hits = [(k, c, q) for k, c, q in claims.holders_of(target, snap) if not _mine(c, my_pid, my_name)]
         if not hits:
             continue
         k, c, q = hits[0]
@@ -132,7 +133,7 @@ def blocking_claim(targets, tool=None, ti=None, sid=None):
     me = _me(my_pid, my_name, sid)
     changed = {}
     for target in targets:
-        reason, ch = _region_check(target, tool, ti, my_pid, my_name, me)
+        reason, ch = _region_check(target, tool, ti, my_pid, my_name, me, snap)
         if reason:
             for t in targets:      # leases taken for earlier targets of this call
                 regions.write_release(os.path.realpath(t), me)
@@ -157,10 +158,13 @@ def after_edit(targets, tool=None, ti=None, sid=None):
     my_name = core.env('AGENT')
     me = _me(my_pid, my_name, sid)
     msgs = []
+    snap = None
     for target in targets:
         p = os.path.realpath(target)
         rec = regions.write_release(p, me)
-        if not regions.regions_on(claims.snapshot(), p):
+        if snap is None:
+            snap = claims.snapshot()
+        if not regions.regions_on(snap, p):
             continue
         with claims.Store() as s:
             if regions.reanchor(s.claims, p):
