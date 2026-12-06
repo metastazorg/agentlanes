@@ -34,6 +34,17 @@ agentlanes init --claude-code --agents-md
 agentlanes doctor                     # every line should say ok/info; anything else comes with a fix
 ```
 
+On a fresh Ubuntu or Debian machine `pip` is not installed, and from Ubuntu 23.04 / Debian 12 a plain `pip install`
+outside a virtualenv is refused (`externally-managed-environment`). Use pipx there:
+
+```sh
+sudo apt install pipx && pipx ensurepath     # then open a new shell so ~/.local/bin is on PATH
+pipx install agentlanes-cli
+```
+
+Or install into a project virtualenv (`python3 -m venv .venv` needs `sudo apt install python3-venv` on Ubuntu/Debian).
+Either way, the agents must see `agentlanes` on their `PATH`; `agentlanes doctor` checks that.
+
 `init` is safe to run again. It creates `.agentlanes/` (this project's state, git-ignored by a `.gitignore` inside it),
 merges a `PreToolUse` hook into `.claude/settings.json` without touching your other settings or hooks (the previous file
 is kept as `settings.json.agentlanes-backup-<time>`), and appends the agent instructions to `AGENTS.md` once, between
@@ -50,9 +61,18 @@ agentlanes release login-page
 agentlanes status                     # agents, claims, slots, jobs, recent events on one screen
 ```
 
+`--pid self` ties the claim to the coding agent the command runs under, so it only works from inside an agent (Claude
+Code, Codex, ...). From your own terminal leave it out (the claim then ends on `release` or after its TTL) or pass
+`--pid PID`.
+
 In Claude Code the hook refuses an edit to a path another agent has claimed, even if the agent forgot to check
-([a real session](https://github.com/stazlabs/agentlanes/blob/main/examples/claude-code/real-session.txt)). Two real Claude Code agents sharing one file: agent B saw `PATH HELD`, waited for agent A to release, then made its edit; both edits survived ([transcript](https://github.com/stazlabs/agentlanes/blob/main/examples/two-agents/real-session.txt)). Run `./demo.sh` to see three agents compete for one file and
-one build slot (transcript: [demo-output.txt](demo-output.txt)); on Linux with Landlock it ends with a kernel-lane step.
+([a real session](https://github.com/stazlabs/agentlanes/blob/main/examples/claude-code/real-session.txt)). Two real Claude Code agents sharing one file: agent B saw `PATH HELD`, waited for agent A to release, then made its edit; both edits survived ([transcript](https://github.com/stazlabs/agentlanes/blob/main/examples/two-agents/real-session.txt)). To see three agents compete for one file and
+one build slot, run the demo from a clone (it needs only `python3` and `bash`, no install; transcript:
+[demo-output.txt](https://github.com/stazlabs/agentlanes/blob/main/demo-output.txt)); on Linux with Landlock it ends with a kernel-lane step:
+
+```sh
+git clone https://github.com/stazlabs/agentlanes && cd agentlanes && ./demo.sh
+```
 
 On Linux, start an agent under `agentlanes run` and the kernel itself refuses writes outside its claimed paths, including
 writes made through shell commands that no hook sees ([a real Claude Code session](https://github.com/stazlabs/agentlanes/blob/main/examples/landlock/real-session.txt)):
@@ -238,12 +258,33 @@ starts. No root, no container, no daemon: Landlock is an unprivileged Linux secu
 - `--isolate` (ABI 6, Linux 6.12+): processes in the run cannot signal or connect to abstract unix sockets of processes
   outside it.
 - Without Landlock (not Linux, kernel older than 5.13, or Landlock disabled at boot) `run` **refuses** and says why.
-  `--best-effort` runs the command unconfined with a warning instead. `agentlanes doctor` prints the kernel's Landlock ABI.
+  `--best-effort` runs the command unconfined with a warning instead. `agentlanes doctor` prints the kernel's Landlock ABI and what it leaves open.
 - The ruleset follows the kernel's best-effort pattern: `run` asks for the ABI version and uses every right that
   version knows (ABI 1 file writes, 2 cross-directory rename/link, 3 truncate, 4 TCP, 5 device ioctl, 6 scoping) and
   warns about what an older ABI leaves open. `--dry-run` prints the exact rules.
 - Events: `run.start` (command, ABI, writable paths, network rule) and `run.stop` (exit code, duration). The exit
   code is the command's.
+
+**What your kernel enforces** (`run` prints this line at start; `doctor` shows it too; mainline kernel versions, a distribution
+kernel may backport newer ABIs, so trust `agentlanes doctor` over this table):
+
+| Linux (mainline) | Landlock ABI | Write / create / remove in lanes | Rename or link across directories | `truncate` outside lanes | TCP (`--no-net`) | Device ioctl | Signals / abstract sockets (`--isolate`) |
+|---|---|---|---|---|---|---|---|
+| < 5.13, or Landlock disabled | none | `run` refuses (or `--best-effort`: unconfined) | - | - | - | - | - |
+| 5.13 - 5.18 (Ubuntu 22.04 stock 5.15) | 1 | **yes** | always denied (EXDEV), even inside a lane | **not restricted**: a raw `truncate(2)` can empty a file outside the lane | no | no | no |
+| 5.19 - 6.1 | 2 | yes | yes | **not restricted** | no | no | no |
+| 6.2 - 6.6 | 3 | yes | yes | yes | no | no | no |
+| 6.7 - 6.9 | 4 | yes | yes | yes | yes | no | no |
+| 6.10 - 6.11 | 5 | yes | yes | yes | yes | yes | no |
+| 6.12+ | 6 | yes | yes | yes | yes | yes | yes |
+
+Full write confinement needs ABI 3 (Linux 6.2+). Below that, writes outside the lane are still refused (`>`, `>>`, `cp`, `rm`, `mv`, children
+and grandchildren included; see `examples/landlock-demo.sh`), but a process that calls `truncate(2)` directly on a file it can
+read can empty it. `doctor` reports this as a warning below ABI 3. Network and signal rules apply only if you ask for them
+(`--no-net`, `--isolate`); on an older ABI `run` warns and leaves them unrestricted. Reads are never restricted, on any ABI.
+(macOS has no Landlock: `run` refuses.) Row for 5.15 verified on a real kernel (ABI 1); the other rows follow the kernel documentation and the ABI
+mocking tests (`tests/test_run.py`, `AbiMessages`), not a kernel of each version.
+
 
 **The lanes are fixed when the command starts.** A claim the agent takes later does not widen a running agent's
 sandbox: restart it, or run that sub-task under its own `agentlanes run --claim NEW -- ...`. A nested `run` can only
@@ -276,7 +317,7 @@ Tools: `claim` (topic, paths, desc, ttl), `release` (topic, note), `renew`, `who
 `lane` (new/list/done), `events`, `blame`. They run the same code as the CLI. A claim made through MCP lives as long as the agent that made it:
 when the agent exits, its claims are released. `HELD by ...` comes back as a normal answer, not a tool error, so the
 agent reads it and picks other work. Status: protocol and tools covered by tests (`tests/test_mcp.py`); the plugin
-manifest passes `claude plugin validate`. Real session ([examples/mcp-two-agents](examples/mcp-two-agents/)): two Claude Code
+manifest passes `claude plugin validate`. Real session ([examples/mcp-two-agents](https://github.com/stazlabs/agentlanes/tree/main/examples/mcp-two-agents)): two Claude Code
 agents got overlapping tasks on one file; B asked `who`, got `HELD by` A, waited and retried; A exited without releasing and
 its lease was reaped at once; B then claimed, edited on top of A's change and released. Both changes landed, none overwritten.
 
@@ -346,12 +387,13 @@ silently ignored". Teams that rely on claims for correctness should pick strict;
 
 ## Platform support: what is tested where
 
-**Linux (tested).** 0.4.0: all 134 tests pass on Linux x86_64 (kernel 5.15, Landlock ABI 1), Python 3.10; 4 skip
-there (three Landlock tests that need ABI 2 or 3, and the board's HTTP test because that host blocked TCP to
-127.0.0.1). Up to 0.3.5 the suite (then 71 tests) passed on Linux aarch64 (kernel 6.8, Landlock ABI 4), Python 3.12, procps `ps`,
-with and without a systemd user session for the memory cap. The Claude Code hook and `agentlanes run` are each tested
-in a real Claude Code session. Landlock ABI 5 and 6 (device ioctl, `--isolate`) are unit-tested only: no such kernel
-was available.
+**Linux (tested).** 0.4.0: all 134 tests pass on Linux aarch64 (kernel 6.8, Landlock ABI 4), Python 3.12, and on Linux
+x86_64 (Ubuntu 22.04 stock kernel 5.15, Landlock ABI 1), Python 3.10, where 4 skip (three Landlock tests that need ABI 2
+or 3, and the board's HTTP test where the host blocked TCP to 127.0.0.1). Tested with and without a systemd user session
+for the memory cap. The Claude Code hook and `agentlanes run` are each tested in a real Claude Code session. Landlock
+ABI 5 and 6 (device ioctl, `--isolate`) are unit-tested only: no such kernel was available. On ABI 1 the kernel refuses
+every rename or hard link into another directory (EXDEV), even inside the lanes, and `run` warns about it; Ubuntu
+22.04's HWE kernel (6.8) has ABI 4.
 
 **macOS (separate `macos` workflow on GitHub macOS runners; passed with Python 3.10 and 3.12 on 11-24).** Every push runs the full unit suite, `agentlanes doctor`
 and `demo.sh` on macOS: the suite passes (the Landlock tests skip, as they should), and the demo blocks all three
@@ -411,8 +453,8 @@ files, `flock` and process start times. The command-line interface is meant to s
 python3 -m unittest discover -s tests -v
 ```
 
-134 tests. Most drive the real CLI in subprocesses: concurrent claims from 16 processes, lease end on holder death and
-pid reuse, TTL expiry, FIFO slot order, slot capacity, stale holder reclaim after SIGKILL, dead waiters, the memory
+134 tests, standard library only (no test extras to install). Most drive the real CLI in subprocesses: concurrent
+claims from 16 processes, lease end on holder death and pid reuse, TTL expiry, FIFO slot order, slot capacity, stale holder reclaim after SIGKILL, dead waiters, the memory
 watchdog, `events wait`, concurrent emitters, job requeue, the Claude Code, Codex and Cursor hooks, strict mode,
 `init` (fresh project, idempotency, merging into a `settings.json` that already has other hooks, invalid JSON left
 alone) and `doctor`. `tests/test_run.py` runs real commands under Landlock: writes inside a claimed path work, and
@@ -436,4 +478,4 @@ state directory and `.agentlanes` marker follow it), the two marked lines in `py
 
 ## License
 
-Apache-2.0, see [LICENSE](LICENSE). (The Ranix kernel itself is EUPL-1.2.)
+Apache-2.0, see [LICENSE](https://github.com/stazlabs/agentlanes/blob/main/LICENSE). (The Ranix kernel itself is EUPL-1.2.)

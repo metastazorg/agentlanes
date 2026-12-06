@@ -21,7 +21,9 @@ except landlock.Unsupported:
     ABI = 0
 need_landlock = unittest.skipUnless(ABI >= 1, 'Landlock not available on this kernel')
 DENIED = ('Permission denied', 'Operation not permitted')
-if 1 <= ABI < 2:   # ABI 1 has no REFER right: a cross-directory link/rename is always refused with EXDEV
+if 1 <= ABI < 2:
+    # ABI 1 has no REFER right: the kernel refuses every cross-directory link or rename with EXDEV, so `ln` reports
+    # 'Invalid cross-device link' instead of EACCES (`mv` falls back to copy and then gets EACCES).
     DENIED += ('Invalid cross-device link',)
 
 
@@ -65,6 +67,21 @@ class KernelLanes(Base):
         self.assertEqual(sorted(os.listdir(self.b)), ['keep.txt'])
         self.assertEqual(self.keep(), 'original\n')
         self.assertTrue(os.path.exists(os.path.join(self.a, 'mine.txt')))
+
+    def test_descendants_stay_confined(self):
+        """Grandchildren, new sessions and other interpreters inherit the ruleset; none can write outside the lane."""
+        self.assertEqual(self.ak('claim', 'feat', '--paths', self.a).returncode, 0)
+        target = os.path.join(self.b, 'deep.txt')
+        for script in ('sh -c "sh -c \\"echo x > {t}\\""', '( setsid sh -c "echo x > {t}" )',
+                       'python3 -c "import subprocess,sys; subprocess.run([\'touch\', sys.argv[1]], check=True)" {t}',
+                       'nohup sh -c "echo x > {t}"'):
+            with self.subTest(script=script):
+                self.assert_denied(self.run_in(script.format(t=target)))
+        # ...while a grandchild can still write inside the lane
+        inside = os.path.join(self.a, 'deep.txt')
+        r = self.run_in('sh -c "sh -c \\"echo ok > %s\\""' % inside)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(sorted(os.listdir(self.b)), ['keep.txt'])
 
     @unittest.skipUnless(ABI >= 3, 'truncate is restricted from Landlock ABI 3')
     def test_truncate_denied(self):
@@ -268,6 +285,59 @@ class Unsupported(Base):
     def test_doctor_reports_landlock(self):
         r = subprocess.run(CLI + ['doctor'], capture_output=True, text=True, env=self.env)
         self.assertIn('Landlock', r.stdout)
+
+
+class AbiMessages(Base):
+    """The ABI line in `run` and `doctor`. The ABI is mocked, so these run on any kernel (or none)."""
+
+    def call(self, abi, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(landlock, 'abi_version', return_value=abi), \
+                redirect_stdout(out), redirect_stderr(err):
+            rc = run.main(list(argv))
+        return rc, err.getvalue()
+
+    def test_abi_line_per_abi(self):
+        line1 = landlock.abi_line(1)
+        self.assertTrue(line1.startswith('Landlock ABI 1: enforced: write; NOT enforced: truncate (Linux 6.2+)'), line1)
+        for gap in ('tcp (Linux 6.7+)', 'ioctl (Linux 6.10+)', 'scope (Linux 6.12+)',
+                    'rename/link across dirs always denied'):
+            self.assertIn(gap, line1)
+        line2 = landlock.abi_line(2)
+        self.assertNotIn('always denied', line2)
+        self.assertIn('enforced: write, rename; NOT enforced: truncate', line2)
+        enforced3, gaps3 = landlock.abi_line(3).split('; NOT enforced: ')
+        self.assertIn('truncate', enforced3)
+        self.assertTrue(gaps3.startswith('tcp (Linux 6.7+)'), gaps3)
+        self.assertEqual(landlock.abi_line(6), 'Landlock ABI 6: enforced: write, rename, truncate, tcp, ioctl, scope')
+        for abi in range(1, 7):
+            self.assertEqual(sum(ok for _, ok, _, _ in landlock.protections(abi)), abi)
+
+    def test_describe_abi_levels(self):
+        for abi, level in ((1, 'warn'), (2, 'warn'), (3, 'ok'), (4, 'ok'), (6, 'ok')):
+            with mock.patch.object(landlock, 'abi_version', return_value=abi):
+                self.assertEqual(landlock.describe_abi(), (level, landlock.abi_line(abi)), abi)
+
+    def test_run_prints_abi_line_unless_quiet(self):
+        for abi in (1, 3, 6):
+            rc, err = self.call(abi, '--dry-run', '--write', self.tmp, '--', 'true')
+            self.assertEqual(rc, 0)
+            self.assertIn(landlock.abi_line(abi), err)
+            rc, err = self.call(abi, '-q', '--dry-run', '--write', self.tmp, '--', 'true')
+            self.assertNotIn('Landlock ABI %d:' % abi, err.replace('warning: Landlock ABI %d:' % abi, ''))
+
+    def test_doctor_gap_and_fix(self):
+        from agentlanes import onboard
+        for abi, warn in ((1, True), (2, True), (3, False), (6, False)):
+            lines = []
+            with mock.patch.dict(os.environ, self.env), mock.patch.object(landlock, 'abi_version', return_value=abi):
+                onboard.doctor(out=lines.append)
+            text = '\n'.join(lines)
+            line = next(x for x in lines if 'Landlock ABI' in x)
+            self.assertIn(landlock.abi_line(abi), line)
+            self.assertEqual(line.startswith('warn'), warn, line)
+            self.assertEqual('empty (truncate) files outside' in text, warn, text)
 
 
 if __name__ == '__main__':

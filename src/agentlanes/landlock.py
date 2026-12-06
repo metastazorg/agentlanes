@@ -128,24 +128,47 @@ def abi_version():
         raise Unsupported('cannot call syscall(): %s' % e)
 
 
+# What each Landlock ABI adds: (feature, ABI, first Linux release, short name used in messages).
+# Source: https://docs.kernel.org/userspace-api/landlock.html ("Landlock ABI versions").
+FEATURES = (
+    ('write/create/remove files and dirs', 1, '5.13', 'write'),
+    ('rename/link across directories', 2, '5.19', 'rename'),
+    ('truncate', 3, '6.2', 'truncate'),
+    ('TCP bind/connect (--no-net)', 4, '6.7', 'tcp'),
+    ('device ioctl', 5, '6.10', 'ioctl'),
+    ('signal/abstract-socket scoping (--isolate)', 6, '6.12', 'scope'),
+)
+
+
+def protections(abi):
+    """[(feature, enforced, first_abi, first_linux)] for a kernel with Landlock ABI `abi`. Pure, testable anywhere."""
+    return [(name, abi >= n, n, linux) for name, n, linux, _short in FEATURES]
+
+
+def abi_line(abi):
+    """One short line for `run` and `doctor`: what this kernel enforces and what it leaves open."""
+    prot = protections(abi)
+    yes = [short for (_, ok, _, _), (_, _, _, short) in zip(prot, FEATURES) if ok]
+    no = ['%s (Linux %s+)' % (short, linux) for (_, ok, _, linux), (_, _, _, short) in zip(prot, FEATURES) if not ok and short != 'rename']
+    line = 'Landlock ABI %d: enforced: %s' % (abi, ', '.join(yes))
+    if no:
+        line += '; NOT enforced: %s' % ', '.join(no)
+    if abi < 2:
+        line += '; rename/link across dirs always denied (fixed in Linux 5.19+)'
+    return line
+
+
 def describe_abi():
-    """One line for `doctor`. Returns (level, text)."""
+    """One line for `doctor`. Returns (level, text). Level is 'warn' below ABI 3: truncate is then not restricted."""
     try:
         abi = abi_version()
     except Unsupported as e:
         return ('info' if not sys.platform.startswith('linux') else 'warn'), 'Landlock unavailable: %s' % e
-    have = ['filesystem writes']
-    if abi >= 2:
-        have.append('cross-dir rename/link (REFER)')
-    if abi >= 3:
-        have.append('truncate')
-    if abi >= 4:
-        have.append('TCP bind/connect')
-    if abi >= 5:
-        have.append('device ioctl')
-    if abi >= 6:
-        have.append('signal/abstract-socket scoping')
-    return 'ok', 'Landlock ABI %d: `run` can enforce %s' % (abi, ', '.join(have))
+    return ('ok' if abi >= 3 else 'warn'), abi_line(abi)
+
+
+ABI_FIX = ('on ABI < 3 a process in the lane can still empty (truncate) files outside it, though not write them; '
+           'use Linux 6.2+ for full write confinement (Ubuntu 22.04: install the HWE kernel)')
 
 
 class Policy:
