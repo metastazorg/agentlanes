@@ -11,7 +11,8 @@ Other agents (Claude Code, Codex, Cursor, scripts) may be editing this machine r
 2. **If the answer is `HELD by …`**, someone else has it. Do not work around it: pick other work (`jobs` with `action: list`), or tell the user who holds it.
 3. **Before touching a file you did not claim**, call `who` with its path.
 4. **When done**, call `release`. For work longer than a few hours call `renew` now and then. Add follow-up work for others with `jobs` `action: add`.
-5. `status` shows everything on one screen: running agents, claims, slots, jobs, recent events.
+5. **Same file as another agent?** Claim only your part: `src/a.py::login` (a function or `Class.method`) or `src/a.py#L40-90`. Claims on one file conflict only when their lines overlap; lines nobody claimed are free. If an edit is refused because it changes another agent's lines, change something else or ask them.
+6. `status` shows everything on one screen: running agents, claims, slots, jobs, recent events.
 
 The edit hook enforces step 2 even if you forget: an edit to a file another agent holds is refused with the holder's name.
 

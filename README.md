@@ -68,10 +68,10 @@ agentlanes run --allow-tmp --allow-common -- claude      # writes only in src/au
 
 | Command | What it does |
 |---|---|
-| `claim TOPIC [--paths a,b] [--pid self\|PID] [--desc T] [--ttl MIN] [--share]` | Take a named claim. Fails (exit 1) if another agent holds `TOPIC` or any overlapping path. A directory claim covers everything under it. `--share` allows overlap on purpose. |
+| `claim TOPIC [--paths a,b] [--pid self\|PID] [--desc T] [--ttl MIN] [--share]` | Take a named claim. Fails (exit 1) if another agent holds `TOPIC` or any overlapping path. A directory claim covers everything under it. A path may be part of a file, `file::symbol` or `file#L40-90`: see [Several agents in one file](#several-agents-in-one-file). `--share` allows overlap on purpose. |
 | `release TOPIC` | Drop your claim. `--force` drops someone else's. |
 | `renew TOPIC [--ttl MIN]` | Extend your claim. |
-| `who PATH...` | Which claim covers these paths (exit 1 if any). |
+| `who PATH...` | Which claim covers these paths (exit 1 if any). `PATH` may be `file::symbol` or `file#L10-20`. |
 | `check TOPIC` / `list [--json]` / `reap` | Is a topic held; list live claims; drop dead and expired ones now. |
 
 Every claim expires after `--ttl` minutes (default 120). With `--pid`, the claim is a **lease**: it ends as soon as that
@@ -80,6 +80,29 @@ under (found by walking up the process tree to a known agent executable: `claude
 `gemini`, ...; add names with `AGENTLANES_AGENT_NAMES=a,b`). A recycled pid is detected by process start time.
 
 Who you are (`--by`) defaults to `$AGENTLANES_AGENT`, else `<agent>-<pid>` of the enclosing agent, else `$USER`.
+
+### Several agents in one file
+
+A claim path can name part of a file. Two such claims on one file conflict only if their lines overlap, so agents can
+work in the same file at the same time:
+
+```sh
+agentlanes claim login  --path src/auth.py::login   --pid self   # a function (Python: ast; also Class.method)
+agentlanes claim logout --path src/auth.py::Auth.logout --pid self   # another agent, same file: fine
+agentlanes claim tail   --path 'src/auth.py#L120-140' --pid self  # or a line range
+agentlanes who src/auth.py                                         # lists the regions held in it
+```
+
+The edit hook maps every Edit/Write/MultiEdit to the lines it changes and refuses it only when one of them is in
+another agent's region ("src/auth.py::login (L4-7) is held by agent-a ... Your edit changes line 6 there"). Lines nobody
+claimed are free (a new import, a new function at the end). Regions follow their code: symbols are looked up again on
+every check, line ranges are carried through a diff when lines above them move. While an edit runs the agent holds a
+short write lease on the file, so two agents' tool calls never interleave their read-modify-write, and the PostToolUse
+hook (written by `init --claude-code`) reports an edit that changed another agent's lines anyway. `blame FILE` shows
+who changed which lines. Under `agentlanes run` a region claim makes the whole file writable: Landlock works per file,
+so in a shared file the line boundaries come from the hook, not the kernel. Codex and Cursor edits to a file
+someone else holds regions in are refused (their hooks do not tell us lines). Design, measurements and limits:
+[DESIGN-same-file.md](DESIGN-same-file.md); a recorded run with three real agents: [examples/same-file-three-agents/](examples/same-file-three-agents/).
 
 ### Lanes: one worktree per agent
 
@@ -270,6 +293,9 @@ silently ignored". Teams that rely on claims for correctness should pick strict;
   - **Not Linux** (macOS, BSD, Windows): no Landlock. `run` refuses, or runs unconfined with `--best-effort`.
 - Kernel enforcement that also covers reads, identity and sealed sessions is what Ranix (below) is for.
 - Claims are advisory for agents without a hook (see the table above).
+- **Same-file mode** (region claims) is enforced by the editor hook only; the kernel lane covers whole files, so a
+  shell command inside `agentlanes run` can still change another agent's lines in a shared file. Symbol lookup outside
+  Python is a heuristic. See [DESIGN-same-file.md](DESIGN-same-file.md).
 - `events wait` and slot queues poll (0.2 s) instead of using inotify/kqueue; fine for tens of agents, not thousands.
 - The state directory must be on a local filesystem; `flock` over NFS/SMB is not reliable (`doctor` warns).
 - Windows is not supported (`fcntl.flock`, POSIX process groups).

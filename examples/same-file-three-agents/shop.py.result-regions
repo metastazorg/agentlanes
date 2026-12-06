@@ -1,0 +1,40 @@
+"""A tiny shopping cart."""
+
+import logging
+
+
+def new_cart():
+    return {}
+
+
+def add_item(cart, sku, qty=1, price=0.0):
+    if qty < 1:
+        raise ValueError("quantity must be at least 1")
+    if price < 0:
+        raise ValueError("price must not be negative")
+    item = cart.setdefault(sku, {'qty': 0, 'price': price})
+    item['qty'] += qty
+    item['price'] = price
+    logging.getLogger(__name__).info("added %s x%d", sku, qty)
+    return item
+
+
+def total(cart, discount=0):
+    if not 0 <= discount <= 100:
+        raise ValueError("discount must be between 0 and 100")
+    s = 0.0
+    for item in cart.values():
+        s += item['qty'] * item['price']
+    s = s * (1 - discount / 100)
+    return round(s, 2)
+
+
+def count(cart):
+    return sum(item['qty'] for item in cart.values())
+
+
+def remove_item(cart, sku):
+    if sku in cart:
+        del cart[sku]
+        return True
+    return False

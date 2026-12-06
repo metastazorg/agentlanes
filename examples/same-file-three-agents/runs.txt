@@ -1,0 +1,11 @@
+All runs of tools/same_file_demo.py on 2026-12-05 (Claude Code 2.1.337, model haiku, 3 agents started 3 s apart).
+wall = start of first agent to end of last. Checks: tools/same_file_demo.py CHECK (6 behaviour checks).
+
+run          wall s agent end s (a/b/c or a/d)                 cost $ checks           events
+regions-1      62.4 33.1 / 36.8 / 62.4                          0.169 6/6              claim.add 4, claim.conflict 1, claim.done 4, edit 5
+regions-2      63.4 32.4 / 36.0 / 63.4                          0.106 6/6              claim.add 3, claim.conflict 1, claim.done 3, edit 5
+regions-3      67.0 35.2 / 38.8 / 67.0                          0.128 6/6              claim.add 4, claim.conflict 1, claim.done 4, edit 5
+rogue          32.2 32.2 / 32.2                                 0.049 3/6              claim.add 1, claim.blocked 1, claim.done 1, edit 2
+whole-1        90.9 33.9 / 62.3 / 90.9                          0.113 6/6              claim.add 3, claim.conflict 2, claim.done 3, edit 5
+whole-2       286.6 31.8 / 286.6 / 286.6                        0.150 6/6              claim.add 3, claim.conflict 3, claim.done 3, edit 5
+whole-3        93.0 35.4 / 62.9 / 93.0                          0.133 6/6              claim.add 3, claim.conflict 3, claim.done 3, edit 5

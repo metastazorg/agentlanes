@@ -2,6 +2,7 @@
 
 Writable: paths of the agent's claims (or --claim NAMEs), the agentlanes state directory, an optional private temp
 dir and explicit --write paths. Everything else stays readable and executable, so tools keep working.
+A region claim (`a.py#L40-90`, `a.py::login`) makes the whole file writable: Landlock works on files, not lines.
 
 The ruleset is fixed when the command starts. A claim taken later does not widen it: restart the agent, or run the
 sub-task under a new `agentlanes run` (nesting only ever narrows).
@@ -69,9 +70,16 @@ def claim_paths(names, by):
         chosen = {k: c for k, c in live.items() if c.get('by') == by}
     paths = []
     for n, c in chosen.items():
-        if not c.get('paths'):
+        if not c.get('paths') and not c.get('regions'):
             _err('note: claim %s has no paths, so it adds nothing writable' % n)
         paths.extend(c.get('paths', []))
+        # Landlock rules are per file: a region claim makes its whole file writable. Which lines may change is
+        # enforced by the editor hook (and checked again after the edit), not by the kernel.
+        files = sorted({r['path'] for r in c.get('regions', [])})
+        if files:
+            _err('note: claim %s holds regions; the kernel lane covers the whole file(s) %s, the hook guards the lines'
+                 % (n, ', '.join(files)))
+        paths.extend(f for f in files if f not in paths)
     return paths, sorted(chosen), None
 
 

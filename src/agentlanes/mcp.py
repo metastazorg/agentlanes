@@ -25,7 +25,8 @@ TOOLS = [
               'when the TTL runs out, or when your agent process exits.',
      dict(_S(topic=_str('short name of the work, e.g. "auth-refactor"'),
              desc=_str('one line: what you are doing'),
-             paths={'type': 'array', 'items': {'type': 'string'}, 'description': 'files or directories this work will edit'},
+             paths={'type': 'array', 'items': {'type': 'string'}, 'description': 'files or directories this work will edit; to share a file with other agents claim only '
+                                   'your part: "src/a.py::login" (function, Class.method) or "src/a.py#L40-90" (lines)'},
              ttl_minutes={'type': 'integer', 'description': 'safety cap in minutes, default 480; the claim ends anyway when your agent exits'},
              share={'type': 'boolean', 'description': 'allow others to claim the same paths (read-mostly work)'}),
           required=['topic'])),
@@ -34,7 +35,8 @@ TOOLS = [
     ('renew', 'Extend a claim you hold (for work that runs longer than its ttl).',
      dict(_S(topic=_str('the topic to renew'), ttl_minutes={'type': 'integer', 'description': 'new length, default 480'}),
           required=['topic'])),
-    ('who', 'Which claims cover these paths. Call before editing a file you did not claim.',
+    ('who', 'Which claims cover these paths (files, dirs, "file::symbol" or "file#L10-20"). Call before editing a '
+            'file you did not claim.',
      dict(_S(paths={'type': 'array', 'items': {'type': 'string'}}), required=['paths'])),
     ('list_claims', 'All active claims on this machine (JSON).', _S()),
     ('status', 'One screen: running agents, claims, slots, jobs and recent events.', _S()),
@@ -170,7 +172,9 @@ def handle(msg):
                'capabilities': {'tools': {}},
                'serverInfo': {'name': NAME, 'version': __version__},
                'instructions': 'Several agents share this machine. Before editing files, call claim with the paths; '
-                               'on HELD pick other work. Release when done. Use who before touching unclaimed files.'}
+                               'on HELD pick other work. Release when done. Use who before touching unclaimed files. '
+                               'To work in a file another agent also works in, claim only your part '
+                               '(file::function or file#L<a>-<b>).'}
     elif method == 'ping':
         res = {}
     elif method == 'tools/list':
