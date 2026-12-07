@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2 (2026-12-07)
+
+- The Claude Code marketplace is now named `stazlabs`: install with `/plugin install agentlanes@stazlabs`. If you added the old marketplace, remove it and add `stazlabs/agentlanes` again. No code changes.
+
 ## 0.4.1 (2026-12-06)
 
 - Package links point to the new home, github.com/stazlabs/agentlanes. Author is now Staz Labs. No code changes.
